@@ -69,7 +69,7 @@ uv run --project "${CLAUDE_SKILL_DIR}" "${CLAUDE_SKILL_DIR}/tools/xcram.py" <명
 | `style` | 생김새 |
 |---|---|
 | `workbook` | 2단 문제집. 섹션 제목, 풀이 공간, 문제마다 id 표시. 공부용으로 무난하다 |
-| `csat` | 한국 모의고사(수능) 형식. 2단에 가운데 세로선, 명조 계열, 배점은 발문 끝, 문제가 단 높이에 맞춰 벌어진다 |
+| `csat` | 한국 모의고사(수능) 형식. 시험 이름·영역·쪽 번호가 든 머리와 빗금 쪽수 칸, 2단에 가운데 세로선, 명조 계열, 배점은 발문 끝, 한 단에 최대 3문제(계산 문제 2개, 긴 계산 1개)만 놓고 나머지는 풀이 공간으로 비운다 |
 | `plain` | 1단 나열. 제목 아래로 문제만 차례로 놓인다. 대학 기출 시험지 꼴 |
 
 스타일은 조판만 바꾼다. 나중에 바꿔도 문제를 다시 만들거나 검증할 필요가 없으므로,
@@ -79,7 +79,7 @@ uv run --project "${CLAUDE_SKILL_DIR}" "${CLAUDE_SKILL_DIR}/tools/xcram.py" <명
 
 ## 글꼴
 
-말이 없으면 스킬에 묶인 글꼴을 쓴다: `workbook`·`plain`은 Pretendard(고딕), `csat`는 Noto Serif KR(명조).
+말이 없으면 스킬에 묶인 글꼴을 쓴다: `workbook`·`plain`은 Pretendard(고딕), `csat`는 조선신명조(명조. 굵은 글씨와 큰 제목은 조선굵은명조, 없는 글자는 Noto Serif KR).
 사용자가 다른 글꼴을 원하면:
 
 | 사용자가 준 것 | 할 일 |

@@ -31,6 +31,33 @@
       ],
       "description": "문제지 스타일. 없으면 workbook. workbook: 2단 문제집 / csat: 모의고사 형식 / plain: 1단 나열"
     },
+    "csat": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "csat 스타일의 머리·꼬리에 찍을 말. 다른 스타일은 쓰지 않는다. 없으면 title과 subtitle로 채운다",
+      "properties": {
+        "area": {
+          "type": "string",
+          "minLength": 1,
+          "description": "큰 제목. 예: 수리 영역"
+        },
+        "subject": {
+          "type": "string",
+          "minLength": 1,
+          "description": "큰 제목 뒤 괄호 안의 과목 이름. area가 없으면 이것이 큰 제목이 된다"
+        },
+        "session": {
+          "type": "string",
+          "minLength": 1,
+          "description": "첫 쪽 왼쪽 둥근 칸. 예: 제1회, 제2교시. 없으면 문제지 / 정답 및 해설"
+        },
+        "note": {
+          "type": "string",
+          "minLength": 1,
+          "description": "꼬리 안내 줄. 뒤에 문항 수와 총점이 붙는다. 없으면 subtitle"
+        }
+      }
+    },
     "font": {
       "description": "본문 글꼴 이름(family). 배열로 적으면 앞의 글꼴에 없는 글자를 뒤의 글꼴로 찍는다. 없으면 빌드가 고른다",
       "oneOf": [

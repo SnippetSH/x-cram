@@ -24,4 +24,4 @@
 
 **글꼴 바꾸기**는 SKILL.md의 "글꼴"을 따른다.
 
-**스타일 바꾸기**는 `workbook.json`의 `style`(`workbook` / `csat` / `plain`)만 고치고 빌드한다. 한 번만 다른 스타일로 뽑으려면 `xcram build <과목 폴더> --style csat`, 셋 다 보려면 `--all-styles`.
+**스타일 바꾸기**는 `workbook.json`의 `style`(`workbook` / `csat` / `plain`)만 고치고 빌드한다. 한 번만 다른 스타일로 뽑으려면 `xcram build <과목 폴더> --style csat`, 셋 다 보려면 `--all-styles`. `csat`의 머리·꼬리 글은 `workbook.json`의 `csat`으로 바꾼다 ([generate.md](generate.md) 3절). `csat`에서 풀이 공간을 늘리거나 줄이려면 문제의 `work`를 고친다 ([authoring.md](authoring.md)의 "계산량").

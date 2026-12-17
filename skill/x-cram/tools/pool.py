@@ -306,6 +306,10 @@ def cmd_draw(argv: list[str]) -> int:
     }
     if course.workbook.get("font"):
         wb["font"] = course.workbook["font"]
+    if course.workbook.get("csat"):  # 회차(session)와 안내(note)는 세트마다 다르므로 물려받지 않는다
+        head = {k: v for k, v in course.workbook["csat"].items() if k in ("area", "subject")}
+        if head:
+            wb["csat"] = head
     out = set_path(course.path, name)
     out.parent.mkdir(exist_ok=True)
     out.write_text(json.dumps(wb, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")

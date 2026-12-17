@@ -27,8 +27,10 @@ FIGURE_WIDTH = {"workbook": 225, "csat": 225, "plain": 420}
 
 FONT_PREFS = {
     "sans": ["Pretendard", "Apple SD Gothic Neo", "Noto Sans CJK KR", "Noto Sans KR", "Malgun Gothic", "NanumGothic"],
-    "serif": ["Noto Serif CJK KR", "Noto Serif KR", "NanumMyeongjo", "Batang", "AppleMyungjo"],
+    "serif": ["조선신명조", "Noto Serif CJK KR", "Noto Serif KR", "NanumMyeongjo", "Batang", "AppleMyungjo"],
 }
+# 굵은 굵기가 따로 없는 묶인 글꼴 → 굵은 글씨에 대신 쓰는 글꼴 (lib.typ의 bold-pairs와 같게 둔다)
+BOLD_PAIRS = {"조선신명조": "조선굵은명조"}
 STYLE_FONT_KIND = {"workbook": "sans", "csat": "serif", "plain": "sans"}
 
 INSTALL_HINT = """typst가 설치되어 있지 않다.
@@ -159,8 +161,11 @@ def pick_font(workbook: dict, style: str = "workbook", course: Path | None = Non
         own = _by_kind(families_in(course / "fonts"), kind)
         if own:
             chosen = [own]
-    fallback = default_font(style)
-    return ",".join(chosen + ([fallback] if fallback not in chosen else []))
+    fallback = [default_font(style)]
+    if kind == "serif":  # 묶인 첫 명조에 없는 글자(– — 등)는 다음 명조로 찍는다
+        bundled = families_in(FONTS)
+        fallback += [f for f in FONT_PREFS["serif"] if f in bundled]
+    return ",".join(dict.fromkeys(chosen + fallback))
 
 
 def resolve_style(workbook: dict, override: str | None = None) -> str:

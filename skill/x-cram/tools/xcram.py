@@ -34,7 +34,7 @@ import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from typst_env import FONTS, INSTALL_HINT, SKILL, STYLE_INFO, STYLES, families_in, font_args, pick_font  # noqa: E402
+from typst_env import BOLD_PAIRS, FONTS, INSTALL_HINT, SKILL, STYLE_INFO, STYLES, families_in, font_args, pick_font  # noqa: E402
 
 
 def _font_report(course: Path | None) -> bool:
@@ -75,7 +75,9 @@ def _font_report(course: Path | None) -> bool:
             print("    (글꼴 파일 없음)")
         for name in names:
             notes = []
-            if not any(w >= 600 for w in weights.get(name, ())):
+            if name in BOLD_PAIRS:
+                notes.append(f"굵은 글씨는 {BOLD_PAIRS[name]}로 찍힌다")
+            elif name not in BOLD_PAIRS.values() and not any(w >= 600 for w in weights.get(name, ())):
                 notes.append("굵은 굵기 없음 → 굵은 글씨가 보통 굵기로 찍힌다")
             if has_hangul(name) is False:
                 notes.append("한글 없음 → 한글은 뒤따르는 글꼴로 찍힌다")

@@ -16,7 +16,7 @@
     source: "출처", based: "바탕", essay: "서술", blank: "답:", o: "O", x: "X",
     points: p => [\[#p;점\]], paren-points: p => [(#p;점)],
     origin: (variant: "변형", reconstructed: "복원", new: "신규", fusion: "융합"),
-    name: "성명", student-id: "학번", check-title: "확인 사항",
+    exam-paper: "문제지", counts: (n, p) => [#{n}문항 #{p}점], check-title: "확인 사항",
     check-body: "답안지의 해당란에 필요한 내용을 정확히 기입(표기)했는지 확인하시오.",
   ),
   en: (
@@ -24,7 +24,7 @@
     source: "Source", based: "Based on", essay: "Essay", blank: "Answer:", o: "T", x: "F",
     points: p => [\[#p pts\]], paren-points: p => [(#p points)],
     origin: (variant: "variant", reconstructed: "reconstructed", new: "new", fusion: "fusion"),
-    name: "Name", student-id: "ID", check-title: "Before you hand in",
+    exam-paper: "Problems", counts: (n, p) => [#n problems, #p points], check-title: "Before you hand in",
     check-body: "Check that every answer is written in the right place.",
   ),
 ).at(lang)
@@ -44,19 +44,19 @@
   workbook: (
     columns: 2, margin-x: 15mm, margin-top: 16mm, margin-bottom: 18mm, gutter: 8mm,
     size: 9.5pt, leading: 0.7em, number-size: 9.5pt, number-width: 1.7em, gap: 2.2em,
-    points: "start", ids: true, sections: true, spread: false, divider: false,
+    points: "start", ids: true, sections: true, per-column: none,
     answer-line: true, space-scale: 1, code-fill: luma(96%), code-stroke: none, highlight: true,
   ),
   csat: (
-    columns: 2, margin-x: 13mm, margin-top: 19mm, margin-bottom: 20mm, gutter: 11mm,
+    columns: 2, margin-x: 15mm, margin-top: 28mm, margin-bottom: 26mm, gutter: 7mm,
     size: 10pt, leading: 0.82em, number-size: 11pt, number-width: 1.9em, gap: 2em,
-    points: "end", ids: false, sections: false, spread: true, divider: true,
+    points: "end", ids: false, sections: false, per-column: ("none": 3, calc: 2, long: 1),
     answer-line: false, space-scale: 0, code-fill: none, code-stroke: 0.5pt + black, highlight: false,
   ),
   plain: (
     columns: 1, margin-x: 25mm, margin-top: 24mm, margin-bottom: 24mm, gutter: 0mm,
     size: 10.5pt, leading: 0.95em, number-size: 10.5pt, number-width: 2em, gap: 2.8em,
-    points: "paren", ids: false, sections: false, spread: false, divider: false,
+    points: "paren", ids: false, sections: false, per-column: none,
     answer-line: false, space-scale: 0.2, code-fill: none, code-stroke: 0.5pt + luma(35%), highlight: false,
   ),
 )
@@ -164,7 +164,7 @@
       } else {
         let parts = q.stem.split("\n\n")
         markup(parts.first())
-        [#h(0.3em)#points-tag(q)]
+        [#h(0.3em)#box(points-tag(q))] // 배점이 줄 끝에서 쪼개지지 않게
         if parts.len() > 1 {
           parbreak()
           markup(parts.slice(1).join("\n\n"))
@@ -180,6 +180,31 @@
     },
   )
 })
+
+// ── 단 채우기 (csat 문제편) ─────────────────────────────────
+// 한 단에 놓는 문제 수를 계산량(work)에 따라 제한한다. 섞여 있으면 가장 엄한 제한을 따른다.
+
+// 문제의 계산량: 문제 JSON의 work. 없으면 유형과 난이도로 짐작한다.
+#let work-of(q) = q.at("work", default: if q.type != "calc" { "none" } else if q.at("difficulty", default: 3) >= 4 { "long" } else { "calc" })
+
+// 문제를 순서대로 단에 나눠 담는다. heights: 문제마다 차지할 높이, room: 단 번호(0부터) → 쓸 수 있는 높이
+#let pack-columns(items, heights, room) = {
+  let cols = ()
+  let cur = ()
+  let (cap, used) = (calc.inf, 0pt)
+  for (e, h) in items.zip(heights) {
+    let limit = style.per-column.at(work-of(e.q))
+    if cur.len() > 0 and (cur.len() + 1 > calc.min(cap, limit) or used + h > room(cols.len())) {
+      cols.push(cur)
+      (cur, cap, used) = ((), calc.inf, 0pt)
+    }
+    cur.push(e)
+    cap = calc.min(cap, limit)
+    used += h
+  }
+  if cur.len() > 0 { cols.push(cur) }
+  cols
+}
 
 // ── 정답·해설 (해설편) ──────────────────────────────────────
 
@@ -268,8 +293,15 @@
 
 // ── 문서 공통 설정 ──────────────────────────────────────────
 
+// 굵은 굵기가 따로 없는 묶인 글꼴 → 굵은 글씨에 대신 쓸 글꼴
+#let bold-pairs = ("조선신명조": "조선굵은명조")
+#let bold-font(font) = if font.first() in bold-pairs { (bold-pairs.at(font.first()),) + font }
+
 #let base-text(font, body) = {
   set text(font: font, size: style.size, lang: lang)
+  let bold = bold-font(font)
+  show strong: set text(font: bold) if bold != none
+  show text.where(weight: "bold"): set text(font: bold) if bold != none
   set par(justify: false, leading: style.leading)
   set list(indent: 0.3em, body-indent: 0.4em)
   set raw(theme: none) if not style.highlight

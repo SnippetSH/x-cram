@@ -17,5 +17,10 @@
       ]
     }
   ],
-  "style": "workbook"
+  "style": "workbook",
+  "csat": {
+    "area": "공학 영역",
+    "subject": "회로이론",
+    "session": "제1회"
+  }
 }

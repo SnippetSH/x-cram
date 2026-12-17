@@ -111,6 +111,14 @@
       "minimum": 0,
       "description": "풀이 공간 높이(cm). 없으면 유형별 기본값"
     },
+    "work": {
+      "enum": [
+        "none",
+        "calc",
+        "long"
+      ],
+      "description": "손으로 푸는 계산량. csat 스타일이 한 단에 놓는 문제 수를 정한다 (none 3개, calc 2개, long 1개). 없으면 calc 유형은 calc(난이도 4 이상이면 long), 나머지는 none"
+    },
     "params": {
       "type": "object",
       "description": "그림과 정답이 함께 의존하는 수치"

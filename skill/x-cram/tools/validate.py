@@ -24,7 +24,7 @@ SCHEMA_DIR = SKILL / "schema"
 
 # 문제지에 찍히는 내용이 아니라 진행 상태·분류를 적는 필드. 해시에서 뺀다.
 # (검증 통과로 status가 바뀌거나 회차·각도 표시를 달아도 "내용이 바뀌었다"로 잡히지 않게)
-STATE_FIELDS = ("status", "rev", "flag_reason", "angle", "round", "variant_of")
+STATE_FIELDS = ("status", "rev", "flag_reason", "angle", "round", "variant_of", "work")
 
 
 @dataclass
@@ -173,7 +173,7 @@ def summary_warnings(course_path: Path) -> list[str]:
 
 
 def evidence_level(evidence: dict | None) -> str:
-    """시험 단서가 어느 수준까지 있는지. 뒤 단계의 전략을 가른다 (DESIGN.md 4장)."""
+    """시험 단서가 어느 수준까지 있는지. 뒤 단계의 전략을 가른다."""
     if not evidence:
         return "none"
     fidelities = {item["fidelity"] for item in evidence["items"]}

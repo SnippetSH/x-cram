@@ -14,66 +14,100 @@
 
 #set document(title: wb.title + " — " + mode-label)
 
-// ── csat: 첫 쪽 머리 ────────────────────────────────────────
-#let csat-title = block(width: inner-width, {
-  grid(
-    columns: (1fr, auto, 1fr),
-    align: horizon,
-    align(left, box(stroke: 1pt, radius: 3pt, inset: (x: 9pt, y: 6pt), text(weight: "bold", size: 10.5pt, mode-label))),
-    align(center, {
-      if "subtitle" in wb { text(size: 8pt, wb.subtitle); linebreak() }
-      text(size: 17pt, weight: "bold", tracking: 0.5pt, wb.title)
-    }),
-    align(right, table(
-      columns: (auto, 24mm), stroke: 0.6pt, inset: (x: 5pt, y: 4pt), align: center + horizon,
-      text(size: 8pt, labels.name), [], text(size: 8pt, labels.student-id), [],
-    )),
-  )
-  v(5pt)
-  line(length: 100%, stroke: 1.6pt)
-  v(-9pt)
-  line(length: 100%, stroke: 0.5pt)
+// ── csat: 머리와 꼬리 ───────────────────────────────────────
+// 수능·모의평가 문제지 꼴. 본문 흐름과 상관없이 종이의 정해진 자리에 찍는다 (page의 background).
+//   첫 쪽    시험 이름 / 둥근 칸(교시·회차) + 큰 제목(과목) + 쪽 번호 / 가로선
+//   다음 쪽  작은 제목 + 쪽 번호(짝수 쪽은 왼쪽, 홀수 쪽은 오른쪽) / 가로선
+//   꼬리     빗금 칸(현재 쪽 / 전체 쪽), 그 아래 안내 한 줄
+// workbook.json의 "csat"(area, subject, session, note)이 있으면 그것으로, 없으면 title·subtitle로 채운다.
+
+#let head = wb.at("csat", default: (:))
+#let first-rule = 38mm // 첫 쪽 가로선의 높이
+#let next-rule = 25mm // 다음 쪽부터
+
+// 폭을 넘는 글은 넘치지 않을 만큼만 줄인다. body: 배율 → 내용
+#let fit(width, body) = context {
+  let natural = measure(body(1)).width
+  body(calc.min(1, width / natural))
+}
+
+#let csat-title(main-size, sub-size, width) = fit(width, k => {
+  set text(weight: "bold") // 조선신명조면 base-text의 규칙에 따라 조선굵은명조로 찍힌다
+  // 제목은 본문의 굵은 글씨보다 더 무겁게 보이도록 획을 조금 덧댄다
+  let heavy(size, body) = text(size: size * k, stroke: 0.022em + black, body)
+  if "area" in head {
+    heavy(main-size, head.area)
+    if "subject" in head { heavy(sub-size, [ (#head.subject)]) }
+  } else {
+    heavy(main-size, head.at("subject", default: wb.title))
+  }
 })
-#let title-clearance = 5mm
+
+// 시험 이름 줄. 큰 제목이 title 그대로면 겹치므로 subtitle을 올린다.
+#let paper-label = if mode == "solutions" { labels.solutions } else { labels.exam-paper }
+#let names-exam = "area" in head or "subject" in head
+#let top-line = if names-exam {
+  wb.title + " " + paper-label
+} else { wb.at("subtitle", default: none) }
+
+#let foot-line = {
+  let note = if "note" in head { head.note } else if names-exam { wb.at("subtitle", default: none) }
+  let counts = (labels.counts)(items.len(), items.map(e => e.q.points).sum(default: 0))
+  (note, counts, if mode == "solutions" { labels.solutions }).filter(x => x != none).join([ · ])
+}
+
+#let csat-frame = context {
+  let n = counter(page).get().first()
+  let first = n == 1
+  let rule = if first { first-rule } else { next-rule }
+  let right-edge = 210mm - style.margin-x
+  // 세로 가운데가 y에 오도록 본문 폭의 칸에 놓는다
+  let row(y, where, body) = place(top + left, dx: style.margin-x, dy: y - 6mm, box(width: inner-width, height: 12mm, align(where + horizon, body)))
+  let page-number = text(size: 18pt, weight: "bold", str(n))
+
+  if first {
+    if top-line != none { row(18.1mm, center, fit(inner-width, k => text(size: 12.2pt * k, top-line))) }
+    row(28.8mm, left, box(width: 22mm, height: 9mm, stroke: 0.5pt, radius: 4.5mm, align(center + horizon, fit(18mm, k =>
+      text(size: 10.5pt * k, weight: "bold", head.at("session", default: paper-label))))))
+    row(28.8mm, center, csat-title(22pt, 16.5pt, inner-width - 52mm))
+    row(28.8mm, right, page-number)
+  } else {
+    row(19.5mm, center, csat-title(15.5pt, 11.5pt, inner-width - 30mm))
+    row(19.5mm, if calc.even(n) { left } else { right }, page-number)
+  }
+  place(top + left, line(start: (style.margin-x, rule), end: (right-edge, rule), stroke: 0.7pt))
+  place(top + left, line(start: (105mm, rule), end: (105mm, 297mm - style.margin-bottom), stroke: 0.5pt))
+
+  place(top + left, dx: 96mm, dy: 276.5mm, box(width: 18mm, height: 7mm, stroke: 0.4pt, {
+    set text(size: 8pt, weight: "bold")
+    place(line(start: (0mm, 7mm), end: (18mm, 0mm), stroke: 0.4pt))
+    place(top + left, dx: 1.5mm, dy: 0.9mm, str(n))
+    place(bottom + right, dx: -1.5mm, dy: -0.9mm, page-total)
+  }))
+  row(288.2mm, center, fit(inner-width, k => text(size: 7.5pt * k, fill: luma(30%), foot-line)))
+}
 
 #set page(
   paper: "a4",
   margin: (x: style.margin-x, top: style.margin-top, bottom: style.margin-bottom),
   columns: style.columns,
-  header: if style-name == "csat" {
-    context if here().page() > 1 {
-      set text(size: 8.5pt)
-      grid(columns: (1fr, auto, 1fr), align: bottom,
-        [], [#text(weight: "bold", wb.title) #h(0.5em) #mode-label], [])
-      v(-6pt)
-      line(length: 100%, stroke: 0.6pt)
-    }
-  },
-  footer: if style-name == "csat" {
-    context align(center, box(stroke: 0.6pt, inset: (x: 9pt, y: 3.5pt), text(size: 8.5pt, weight: "bold")[
-      #counter(page).display() #h(0.4em) #text(weight: "regular")[/] #h(0.4em) #page-total
-    ]))
-  } else if style-name == "plain" {
+  // csat의 머리·꼬리는 background에 있다
+  footer: if style-name == "plain" {
     context align(center, text(size: 8pt, fill: luma(40%), counter(page).display("1 / 1", both: true)))
-  } else {
+  } else if style-name != "csat" {
     context align(center, text(size: 8pt, fill: luma(35%))[
       #wb.title · #mode-label #h(1em) #counter(page).display("1 / 1", both: true)
     ])
   },
-  // csat: 두 단 사이의 세로선. 첫 쪽은 머리 아래에서 시작한다.
-  background: if style.divider {
-    context {
-      let y0 = style.margin-top + if here().page() == 1 { measure(csat-title).height + title-clearance } else { 0mm }
-      place(top + center, dy: y0, line(angle: 90deg, length: 297mm - y0 - style.margin-bottom, stroke: 0.5pt))
-    }
-  },
+  background: if style-name == "csat" { csat-frame },
 )
 #set columns(gutter: style.gutter)
 #show: base-text.with(font)
 
 // ── 머리 ────────────────────────────────────────────────────
 #if style-name == "csat" {
-  place(top + center, float: true, scope: "parent", clearance: title-clearance, csat-title)
+  // 첫 쪽은 머리가 더 높으므로 그만큼 본문을 내린다
+  place(top + center, float: true, scope: "parent", clearance: 0pt, block(height: first-rule - next-rule, width: 100%))
 } else if style-name == "plain" {
   align(center, {
     text(size: 13.5pt, weight: "bold", wb.title)
@@ -101,15 +135,30 @@
 
 #if mode == "solutions" { answer-table(items) }
 
-#for e in items {
-  if e.first and style.sections { section-title(e.section) }
-  if mode == "solutions" {
-    solution(e.q, e.number, section: e.section)
-  } else {
-    question(e.q, e.number, section: e.section)
-    // csat: 문제 사이의 빈 공간을 단 높이에 맞춰 벌린다 (풀이 공간)
-    // (블록 사이의 기본 간격은 늘어나는 공백 옆에서 사라지므로 최소 간격을 따로 준다)
-    if style.spread { v(1.5em); v(1fr) }
+#if mode == "exam" and style.per-column != none {
+  // 단마다 문제 수를 제한하고, 남는 높이를 문제 사이에 고루 벌린다 (풀이 공간).
+  // (블록 사이의 기본 간격은 늘어나는 공백 옆에서 사라지므로 최소 간격을 따로 준다)
+  let min-gap = 1.5 * style.size
+  let room(i) = 297mm - style.margin-top - style.margin-bottom - if i < style.columns { first-rule - next-rule } else { 0mm }
+  context {
+    let heights = items.map(e => measure(width: column-width, question(e.q, e.number)).height + min-gap)
+    for (i, col) in pack-columns(items, heights, room).enumerate() {
+      if i > 0 { colbreak() }
+      for e in col {
+        question(e.q, e.number, section: e.section)
+        v(min-gap)
+        v(1fr)
+      }
+    }
+  }
+} else {
+  for e in items {
+    if e.first and style.sections { section-title(e.section) }
+    if mode == "solutions" {
+      solution(e.q, e.number, section: e.section)
+    } else {
+      question(e.q, e.number, section: e.section)
+    }
   }
 }
 
