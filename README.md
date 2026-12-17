@@ -67,18 +67,22 @@ Claude Code, Antigravity, Codex 등 에이전트 기반 AI로 사용 가능.
 
 가. 먼저 아래 두 프로그램을 설치한다.
 
-| 프로그램 | 설치 |
-|---|---|
-| [uv](https://docs.astral.sh/uv/getting-started/installation/) | `curl -LsSf https://astral.sh/uv/install.sh \| sh` |
-| [Typst](https://typst.app/open-source/#download) | `brew install typst` |
+| 프로그램 | macOS | Windows |
+|---|---|---|
+| [uv](https://docs.astral.sh/uv/getting-started/installation/) | `curl -LsSf https://astral.sh/uv/install.sh \| sh` | `winget install --id astral-sh.uv` |
+| [Typst](https://typst.app/open-source/#download) | `brew install typst` | `winget install --id Typst.Typst` |
 
-(위 명령은 macOS 기준. 다른 os는 해당 사이트 설치 참고)
+(Linux는 해당 사이트 설치 참고. 설치한 뒤에는 터미널을 새로 열어야 명령이 잡힌다)
 
 나. 그다음 이 저장소를 내려받고 설치 스크립트를 실행한다.
 
 ```bash
-python3 install.py
+git clone https://github.com/SnippetSH/x-cram
+cd x-cram
+uv run --no-project python install.py
 ```
+
+에이전트에게 이 저장소의 링크를 주고 "이 스킬 설치해줘"라고 해도 된다.
 
 다. 설치 스크립트를 실행하면 스킬 폴더가 `~/.claude/skills/x-cram`(Claude Code)과 `~/.agents/skills/x-cram`(Antigravity·Codex)에 복사된다.
 필요한 도구와 글꼴이 모두 그 폴더 안에 들어 있으므로, 설치가 끝나면 저장소는 지워도 된다.
@@ -87,8 +91,8 @@ python3 install.py
 
 | 용도 | 명령 |
 |---|---|
-| 특정 프로젝트에만 설치 | `python3 install.py --project <폴더>` |
-| 삭제 | `python3 install.py --uninstall` |
+| 특정 프로젝트에만 설치 | `uv run --no-project python install.py --project <폴더>` |
+| 삭제 | `uv run --no-project python install.py --uninstall` |
 
 마. 설치가 끝나면 Claude Code와 Antigravity에서는 `/x-cram`으로 실행한다.
 Codex에서는 `$x-cram`으로 명시 호출하거나, "x-cram 스킬을 써서 `<dir>` 폴더의 자료로 문제집 만들어줘"처럼 요청한다.

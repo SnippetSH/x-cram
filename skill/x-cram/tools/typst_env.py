@@ -44,8 +44,14 @@ def require_typst() -> None:
         sys.exit("오류  " + INSTALL_HINT)
 
 
+def run(cmd: list[str], **kw) -> subprocess.CompletedProcess:
+    """다른 프로그램을 실행하고 출력을 UTF-8로 읽는다.
+    (encoding을 안 주면 한국어 Windows는 cp949로 읽다가 typst의 출력에서 멈춘다)"""
+    return subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8", errors="replace", **kw)
+
+
 def typst(course: Path, *args: str) -> subprocess.CompletedProcess:
-    return subprocess.run(["typst", *args], cwd=course, capture_output=True, text=True)
+    return run(["typst", *args], cwd=course)
 
 
 def sync_templates(course: Path) -> Path:
@@ -97,7 +103,7 @@ _family_cache: dict[tuple, list[str]] = {}
 
 def _families(*args: str) -> list[str]:
     if args not in _family_cache:
-        r = subprocess.run(["typst", "fonts", *args], capture_output=True, text=True)
+        r = run(["typst", "fonts", *args])
         _family_cache[args] = [ln.strip() for ln in r.stdout.splitlines() if ln.strip()]
     return _family_cache[args]
 

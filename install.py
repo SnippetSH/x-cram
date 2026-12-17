@@ -1,11 +1,11 @@
 #!/usr/bin/env python3
 """x-cram 스킬을 에이전트가 찾는 위치에 설치한다.
 
-    python3 install.py                 # 내 계정에 설치: Claude Code + Codex
-    python3 install.py --project DIR   # 그 프로젝트에만 설치 (DIR/.claude/skills, DIR/.agents/skills)
-    python3 install.py --dest PATH     # 원하는 폴더에 설치 (PATH/x-cram)
-    python3 install.py --link          # 복사 대신 링크 (이 저장소를 고치면 바로 반영. 개발용)
-    python3 install.py --uninstall     # 지우기
+    uv run --no-project python install.py                 # 내 계정에 설치: Claude Code + Codex
+    uv run --no-project python install.py --project DIR   # 그 프로젝트에만 설치 (DIR/.claude/skills, DIR/.agents/skills)
+    uv run --no-project python install.py --dest PATH     # 원하는 폴더에 설치 (PATH/x-cram)
+    uv run --no-project python install.py --link          # 복사 대신 링크 (이 저장소를 고치면 바로 반영. 개발용)
+    uv run --no-project python install.py --uninstall     # 지우기
 
 설치되는 것은 skill/x-cram 폴더 하나다. 도구·템플릿·스키마가 모두 그 안에 있다.
 
@@ -14,6 +14,7 @@
   Codex         ~/.agents/skills/x-cram
 
 필요한 프로그램: uv (https://docs.astral.sh/uv/), typst (https://typst.app)
+위 명령의 python은 uv가 알아서 준비한다. 파이썬이 이미 있으면 `python3 install.py`(Windows는 `python install.py`)로 실행해도 된다.
 설치 뒤 `/x-cram` 을 부르면 스킬이 먼저 설치 상태를 점검한다.
 """
 

@@ -29,18 +29,17 @@ import json
 import platform
 import re
 import shutil
-import subprocess
 import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from typst_env import BOLD_PAIRS, FONTS, INSTALL_HINT, SKILL, STYLE_INFO, STYLES, families_in, font_args, pick_font  # noqa: E402
+from typst_env import BOLD_PAIRS, FONTS, INSTALL_HINT, SKILL, STYLE_INFO, STYLES, families_in, font_args, pick_font, run  # noqa: E402
 
 
 def _font_report(course: Path | None) -> bool:
     """글꼴 폴더의 내용과 스타일별로 쓰일 글꼴을 찍는다. 문제가 없으면 True."""
     ok = True
-    variants = subprocess.run(["typst", "fonts", "--variants", *font_args(course)], capture_output=True, text=True).stdout
+    variants = run(["typst", "fonts", "--variants", *font_args(course)]).stdout
     weights: dict[str, set[int]] = {}
     files: dict[str, list[str]] = {}
     current = None
@@ -108,7 +107,7 @@ def cmd_doctor(argv: list[str]) -> int:
         print("typst      없음")
         print("\n" + INSTALL_HINT)
         return 1
-    version = subprocess.run(["typst", "--version"], capture_output=True, text=True).stdout.strip()
+    version = run(["typst", "--version"]).stdout.strip()
     print(f"typst      {version}")
     ok = _font_report(None)
     if shutil.which("dot") is None:
@@ -157,7 +156,18 @@ def cmd_init(argv: list[str]) -> int:
     return 0
 
 
+def _setup_output() -> None:
+    """화면의 인코딩에 없는 글자(cp949의 – 등)를 찍다가 멈추지 않게 한다. 한글이 없는 인코딩이면 UTF-8로 바꾼다."""
+    for stream in (sys.stdout, sys.stderr):
+        try:
+            "가".encode(stream.encoding)
+            stream.reconfigure(errors="replace")
+        except UnicodeEncodeError:
+            stream.reconfigure(encoding="utf-8", errors="replace")
+
+
 def main() -> int:
+    _setup_output()
     if len(sys.argv) < 2 or sys.argv[1] in ("-h", "--help", "help"):
         print(__doc__)
         return 0

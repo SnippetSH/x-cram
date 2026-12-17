@@ -29,7 +29,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from typst_env import FIGURE_WIDTH, SKILL, WORKDIR, common_args, pick_font, require_typst, resolve_style, sync_templates, typst  # noqa: E402
+from typst_env import FIGURE_WIDTH, SKILL, WORKDIR, common_args, pick_font, require_typst, resolve_style, run, sync_templates, typst  # noqa: E402
 from validate import Course, load_course  # noqa: E402
 
 SVG_NS = "{http://www.w3.org/2000/svg}"
@@ -77,11 +77,12 @@ def generate(course_path: Path, q: dict, fig: dict, max_width: int) -> str | Non
             "XCRAM_PARAMS": json.dumps(q.get("params", {})),
             "XCRAM_MAX_WIDTH": str(max_width),
             "PYTHONPATH": str(SKILL / "tools") + os.pathsep + os.environ.get("PYTHONPATH", ""),
+            "PYTHONUTF8": "1",
             "MPLBACKEND": "svg",
         }
     out.unlink(missing_ok=True)
     try:
-        r = subprocess.run(cmd, cwd=course_path, env=env, capture_output=True, text=True, timeout=120)
+        r = run(cmd, cwd=course_path, env=env, timeout=120)
     except subprocess.TimeoutExpired:
         return "그림 스크립트가 120초 안에 끝나지 않았다"
     if r.returncode != 0:

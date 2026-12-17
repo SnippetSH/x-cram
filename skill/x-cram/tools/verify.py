@@ -33,7 +33,7 @@ from datetime import datetime
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from typst_env import SKILL, WORKDIR, common_args, pick_font, require_typst, resolve_style, sync_templates, typst  # noqa: E402
+from typst_env import SKILL, WORKDIR, common_args, pick_font, require_typst, resolve_style, run, sync_templates, typst  # noqa: E402
 from validate import Course, content_hash, load_course  # noqa: E402
 
 METHODS = ("blind_solve", "source_support", "rubric", "recompute", "execute", "figure_check")
@@ -359,9 +359,10 @@ def cmd_recompute(course: Course, opts) -> int:
             "XCRAM_PARAMS": json.dumps(q.get("params", {})),
             "XCRAM_ANSWER": json.dumps(q["answer"], ensure_ascii=False),
             "PYTHONPATH": str(SKILL / "tools") + os.pathsep + os.environ.get("PYTHONPATH", ""),
+            "PYTHONUTF8": "1",
         }
         try:
-            r = subprocess.run([sys.executable, str(script)], cwd=course.path, env=env, capture_output=True, text=True, timeout=120)
+            r = run([sys.executable, str(script)], cwd=course.path, env=env, timeout=120)
         except subprocess.TimeoutExpired:
             _record(course, qid, method, "fail", "확인 스크립트가 120초 안에 끝나지 않았다")
             done.append((qid, "탈락(시간 초과)"))

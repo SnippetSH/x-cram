@@ -132,11 +132,11 @@ def cmd_pool(argv: list[str]) -> int:
         print(f"{head}  문제 {len(ids)}개 · " + " ".join(f"{k}×{v}" for k, v in types.most_common()))
         for qid in ids:
             q = course.questions[qid]
-            mark = {"verified": " ", "flagged": "✗", "pending": "?"}[states[qid]["verdict"]]
+            mark = {"verified": " ", "flagged": "×", "pending": "?"}[states[qid]["verdict"]]
             angle = q.get("angle") or f"(각도 미기록) {_excerpt(q)}"
             variant = f" ← {q['variant_of']}의 수치 변형" if "variant_of" in q else ""
             print(f"   {mark} {qid} [{q.get('round', 1)}회] {q['type']:<5} {ORIGIN_KO[q['origin']['kind']]}  {angle}{variant}")
-    print("\n? = 검증 대기, ✗ = 검증 탈락. 새 회차는 여기 없는 각도와 유형으로 낸다.")
+    print("\n? = 검증 대기, × = 검증 탈락. 새 회차는 여기 없는 각도와 유형으로 낸다.")
     return 0
 
 
