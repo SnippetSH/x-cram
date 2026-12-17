@@ -1,5 +1,7 @@
 # x-cram
 
+[English](README.en.md)
+
 강의자료와 시험 자료(족보, 수강 후기)를 넣으면 시험 대비용 **요약집**과 **예상 문제집**을 PDF로 만드는 에이전트 스킬.
 Claude Code, Antigravity, Codex 등 에이전트 기반 AI로 사용 가능.
 

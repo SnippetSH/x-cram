@@ -1,0 +1,105 @@
+# x-cram
+
+[한국어](README.md)
+
+An agent skill that turns your lecture materials and whatever you know about the exam (past exams, syllabus, or student notes) into a **study summary** and a **practice exam book**, both as PDFs.
+Works with agent-based AI tools such as Claude Code, Antigravity, and Codex.
+
+## Features
+
+- **Summary:** condenses your lecture materials, focusing on what past exams actually covered.
+- **New problems:** studies the question types, wording, and point values of past exams, then writes **new problems** in the same style, with answers and explanations.
+- **No past exams needed:** a few lines of notes from students who took the course are enough to go on. With nothing at all, it focuses on the topics your lectures spend the most time on.
+- **Verification:** a problem has to pass **verification** before it is marked "verified" in the book.
+- **Three layouts:** two-column workbook, mock exam, or plain single column.
+- **More practice sets:** run it again to get a **new set** that avoids repeating earlier problems, or shuffle existing problems into a different set.
+- **Output:** `workbook.pdf` (problems), `solutions.pdf` (answers and explanations), and `summary.pdf` (study summary).
+
+Output is in Korean by default. For English, just ask: "make the practice book in English."
+
+## Layouts
+
+The same problems can be typeset in any of the three layouts below. You can switch layouts later without changing the problems.
+(Each image shows only the top of the first page. The samples are in Korean.)
+
+**Two-column workbook** (`workbook`): looks like a typical exercise book, with topic headings and room to work. Every problem has its own ID, which makes it handy for everyday study.
+
+<img src="docs/images/style-workbook.png" width="640" alt="Sample of the two-column workbook layout">
+
+**Mock exam** (`csat`): modeled on the test paper of the CSAT, Korea's national college entrance exam (similar in role to the SAT). It has a formal exam header, a center rule, and a serif typeface. Each column holds at most 3 problems (2 if they involve calculation, 1 if the calculation is long), leaving plenty of room to work. Best for timed practice.
+
+<img src="docs/images/style-csat.png" width="640" alt="Sample of the mock exam layout">
+
+**Plain** (`plain`): just a title and the problems in order, much like an ordinary university exam.
+
+<img src="docs/images/style-plain.png" width="640" alt="Sample of the plain layout">
+
+## How it works
+
+Put your materials in a course folder and run the skill. The agent then works through the steps below.
+
+```
+circuits/
+└── input/
+    ├── lectures/    lecture materials (PDF recommended)
+    └── exams/       past exams, syllabus, student notes, screenshots (optional)
+```
+
+| Step | What happens |
+|---|---|
+| 1. Read | Reads the materials page by page. Collects past exam questions and anything students said about the exam as "exam clues," and works out what kind of course it is (how much memorization, calculation, or code) |
+| 2. Analyze | Matches the clues to lecture topics and estimates how likely each topic is to appear. Writes the summary with that weighting and picks out the exam's question types, wording, and point values |
+| 3. Write | Writes new problems that fit the topic weights and exam style. Each problem cites the lecture pages it is based on, and figures are drawn as SVG when needed |
+| 4. Verify | A separate agent solves each problem without seeing the answer, then the answer and explanation are checked against the lecture materials. Calculations are run again by script. Problems that fail are fixed or dropped |
+| 5. Typeset | Typesets everything into PDFs with [Typst](https://typst.app) |
+
+Each problem is stored as its own JSON file. If you fix one or two problems, only those are verified again, and changing the layout or font only repeats the typesetting.
+
+The work is split between the agent and scripts:
+
+- **Agent:** understanding the course, summarizing, writing problems, checking sources. Quality depends on the model you use.
+- **Scripts:** extracting materials, checking formats, grading, recording verification results, typesetting. The results are the same no matter who runs them.
+
+## Installation
+
+1. Install these two programs.
+
+   | Program | macOS | Windows |
+   |---|---|---|
+   | [uv](https://docs.astral.sh/uv/getting-started/installation/) | `curl -LsSf https://astral.sh/uv/install.sh \| sh` | `winget install --id astral-sh.uv` |
+   | [Typst](https://typst.app/open-source/#download) | `brew install typst` | `winget install --id Typst.Typst` |
+
+   (For Linux, see the linked sites. Open a new terminal afterward so the commands can be found.)
+
+2. Download this repository and run the install script.
+
+   ```bash
+   git clone https://github.com/SnippetSH/x-cram
+   cd x-cram
+   uv run --no-project python install.py
+   ```
+
+   Or just give your agent the link to this repository and say "install this skill."
+
+The script copies the skill to `~/.claude/skills/x-cram` (Claude Code) and `~/.agents/skills/x-cram` (Antigravity and Codex).
+The tools and fonts it needs are all inside that folder, so you can delete the repository once it is installed.
+
+Other commands:
+
+| Purpose | Command |
+|---|---|
+| Install for one agent only | `uv run --no-project python install.py --target claude` (or `codex`, `antigravity`) |
+| Install for one project only | `uv run --no-project python install.py --project <folder>` |
+| Uninstall | `uv run --no-project python install.py --uninstall` |
+
+## Usage
+
+In Claude Code and Antigravity, run `/x-cram` and say `make it in English`
+In Codex, call it with `$x-cram`, or ask in your own words: "Use the x-cram skill to make an English practice book from the materials in `<dir>`."
+
+## License
+
+[Apache License 2.0](LICENSE), except for the following, which have their own licenses:
+
+- Fonts in `skill/x-cram/fonts/`: see the [license for each font](skill/x-cram/fonts/README.md) (in Korean)
+- Libraries downloaded during installation (PyMuPDF and others): check their licenses separately
