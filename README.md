@@ -97,3 +97,10 @@ uv run --no-project python install.py
 
 마. 설치가 끝나면 Claude Code와 Antigravity에서는 `/x-cram`으로 실행한다.
 Codex에서는 `$x-cram`으로 명시 호출하거나, "x-cram 스킬을 써서 `<dir>` 폴더의 자료로 문제집 만들어줘"처럼 요청한다.
+
+## 라이선스
+
+[Apache License 2.0](LICENSE). 단, 다음은 각자의 라이선스를 따른다.
+
+- `skill/x-cram/fonts/`의 글꼴: [글꼴별 라이선스](skill/x-cram/fonts/README.md)
+- 설치할 때 받는 라이브러리(PyMuPDF 등): 라이선스를 따로 확인할 것
