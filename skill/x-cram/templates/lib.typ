@@ -1,0 +1,279 @@
+// x-cram 공통 조판 함수.
+// 과목 폴더가 Typst 루트다: /workbook.json, /questions/q-0001.json, /assets/...
+// 빌드가 이 파일들을 과목 폴더의 .xcram/ 에 복사해 놓고 컴파일한다. 여기서 고치지 말고 스킬의 templates/ 를 고친다.
+
+#let circled = ("①", "②", "③", "④", "⑤", "⑥", "⑦", "⑧", "⑨", "⑩")
+
+// ── 언어 ────────────────────────────────────────────────────
+// workbook.json의 "lang"(ko | en, 기본 ko). 문제 본문은 JSON에 적힌 그대로 나오고,
+// 여기서는 템플릿이 찍는 라벨만 바꾼다.
+
+#let lang = sys.inputs.at("lang", default: "ko")
+
+#let labels = (
+  ko: (
+    exam: "문제", solutions: "정답 및 해설", answer: "정답", model: "모범답안", rubric: "채점 기준",
+    source: "출처", based: "바탕", essay: "서술", blank: "답:", o: "O", x: "X",
+    points: p => [\[#p;점\]], paren-points: p => [(#p;점)],
+    origin: (variant: "변형", reconstructed: "복원", new: "신규", fusion: "융합"),
+    name: "성명", student-id: "학번", check-title: "확인 사항",
+    check-body: "답안지의 해당란에 필요한 내용을 정확히 기입(표기)했는지 확인하시오.",
+  ),
+  en: (
+    exam: "Problems", solutions: "Answers & Explanations", answer: "Answer", model: "Model answer", rubric: "Rubric",
+    source: "Source", based: "Based on", essay: "Essay", blank: "Answer:", o: "T", x: "F",
+    points: p => [\[#p pts\]], paren-points: p => [(#p points)],
+    origin: (variant: "variant", reconstructed: "reconstructed", new: "new", fusion: "fusion"),
+    name: "Name", student-id: "ID", check-title: "Before you hand in",
+    check-body: "Check that every answer is written in the right place.",
+  ),
+).at(lang)
+
+// 보기 기호: 한국어 ①②③, 영어 (A)(B)(C)
+#let mark(i) = if lang == "en" { "(" + "ABCDEFGHIJ".at(i) + ")" } else { circled.at(i) }
+
+// ── 스타일 ──────────────────────────────────────────────────
+// workbook.json의 "style" 또는 빌드의 --style.
+//   workbook  2단 문제집. 섹션 제목, 풀이 공간, 문제 id 표시
+//   csat      모의고사 형식. 2단 + 가운데 세로선, 명조 계열, 배점은 발문 끝, 문제가 단을 채우도록 벌어짐
+//   plain     1단 나열. 제목 아래로 문제만 차례로 (대학 기출 시험지 꼴)
+
+#let style-name = sys.inputs.at("style", default: "workbook")
+
+#let styles = (
+  workbook: (
+    columns: 2, margin-x: 15mm, margin-top: 16mm, margin-bottom: 18mm, gutter: 8mm,
+    size: 9.5pt, leading: 0.7em, number-size: 9.5pt, number-width: 1.7em, gap: 2.2em,
+    points: "start", ids: true, sections: true, spread: false, divider: false,
+    answer-line: true, space-scale: 1, code-fill: luma(96%), code-stroke: none, highlight: true,
+  ),
+  csat: (
+    columns: 2, margin-x: 13mm, margin-top: 19mm, margin-bottom: 20mm, gutter: 11mm,
+    size: 10pt, leading: 0.82em, number-size: 11pt, number-width: 1.9em, gap: 2em,
+    points: "end", ids: false, sections: false, spread: true, divider: true,
+    answer-line: false, space-scale: 0, code-fill: none, code-stroke: 0.5pt + black, highlight: false,
+  ),
+  plain: (
+    columns: 1, margin-x: 25mm, margin-top: 24mm, margin-bottom: 24mm, gutter: 0mm,
+    size: 10.5pt, leading: 0.95em, number-size: 10.5pt, number-width: 2em, gap: 2.8em,
+    points: "paren", ids: false, sections: false, spread: false, divider: false,
+    answer-line: false, space-scale: 0.2, code-fill: none, code-stroke: 0.5pt + luma(35%), highlight: false,
+  ),
+)
+
+#let style = styles.at(style-name)
+
+#let inner-width = 210mm - 2 * style.margin-x
+#let column-width = (inner-width - style.gutter * (style.columns - 1)) / style.columns
+
+// ── 본문 마크업 ─────────────────────────────────────────────
+
+// JSON 본문에서 쓸 수 있는 도우미. 예: "... 값은 #blank 이다."
+#let blank = box(width: 3.5em, stroke: (bottom: 0.5pt), outset: (bottom: 1.5pt))
+#let markup-scope = (blank: blank)
+
+#let markup(s) = eval(s, mode: "markup", scope: markup-scope)
+
+// ── 데이터 읽기 ─────────────────────────────────────────────
+
+// 문제집 구성 파일. 기본은 /workbook.json, 다른 세트를 빌드할 때는 /sets/<이름>.json
+#let load-workbook() = json(sys.inputs.at("workbook", default: "/workbook.json"))
+
+#let load-question(id) = json("/questions/" + id + ".json")
+
+// 문제집 순서대로 (번호, 섹션 제목, 섹션 첫 문제 여부, 문제)를 펼친다.
+#let entries(wb) = {
+  let out = ()
+  let n = 0
+  for sec in wb.sections {
+    let first = true
+    for id in sec.questions {
+      n += 1
+      out.push((number: n, section: sec.title, first: first, q: load-question(id)))
+      first = false
+    }
+  }
+  out
+}
+
+// ── 부품 ────────────────────────────────────────────────────
+
+#let id-tag(q) = text(size: 6pt, fill: luma(55%), font: "DejaVu Sans Mono", q.id)
+
+// width가 없으면 SVG에 적힌 크기 그대로(1 단위 = 1pt) 넣고, 단보다 넓을 때만 줄인다.
+// 그래야 그림마다 글자 크기가 같다.
+#let figure-image(path, f) = layout(size => {
+  if "width" in f {
+    image(path, width: f.width * 100%, alt: f.alt)
+  } else {
+    let natural = image(path, alt: f.alt)
+    if measure(natural).width > size.width { image(path, width: 100%, alt: f.alt) } else { natural }
+  }
+})
+
+#let figures(q, where) = {
+  for f in q.at("figures", default: ()).filter(f => f.where == where) {
+    block(width: 100%, above: 0.9em, below: 0.9em, align(center, figure-image("/" + f.file, f)))
+  }
+}
+
+// 보기 길이에 따라 한 줄 / 3단 / 2단 / 세로로 배치한다.
+#let choices-block(q) = layout(size => {
+  let marks = q.choices.enumerate().map(((i, c)) => (mark(i), markup(c)))
+  let gap = 0.8em.to-absolute()
+  let widest = calc.max(..marks.map(((m, c)) => measure([#m#h(0.35em)#c]).width))
+  let n = marks.len()
+  let fits(k) = k <= n and widest * k + gap * (k - 1) <= size.width
+  let cols = (n, 3, 2).find(fits)
+  if cols == none { cols = 1 }
+  grid(
+    columns: (1fr,) * cols,
+    column-gutter: gap,
+    row-gutter: 0.8em,
+    ..marks.map(((m, c)) => grid(columns: (auto, 1fr), column-gutter: 0.35em, m, c))
+  )
+})
+
+#let answer-space(q) = {
+  let default = (calc: 3.5, essay: 5, code: 5).at(q.type, default: 0)
+  let cm = q.at("space", default: default) * style.space-scale
+  if q.type == "ox" {
+    align(right)[( #h(0.6em) #labels.o #h(0.6em) / #h(0.6em) #labels.x #h(0.6em) )]
+  } else if q.type == "short" and style.answer-line {
+    align(right)[#labels.blank #box(width: 9em, stroke: (bottom: 0.5pt), outset: (bottom: 1.5pt))]
+  }
+  if cm > 0 { v(cm * 1cm) }
+}
+
+#let points-tag(q) = if style.points == "paren" { (labels.paren-points)(q.points) } else { (labels.points)(q.points) }
+
+// ── 문제 (문제편) ───────────────────────────────────────────
+
+#let question(q, number, section: none) = block(width: 100%, breakable: false, below: style.gap, {
+  // 빌드가 번호 ↔ id ↔ 쪽수 대응표를 뽑을 때 읽는다.
+  context [#metadata((id: q.id, number: number, section: section, page: here().page())) <q>]
+  grid(
+    columns: (style.number-width, 1fr),
+    text(weight: "bold", size: style.number-size)[#number.],
+    {
+      // 배점 위치: 발문 앞(workbook, plain) 또는 발문 끝(csat).
+      // 발문이 여러 문단이면(코드·표가 뒤따르면) 첫 문단 끝에 붙인다.
+      if style.points != "end" {
+        [#points-tag(q)#h(0.3em)]
+        markup(q.stem)
+      } else {
+        let parts = q.stem.split("\n\n")
+        markup(parts.first())
+        [#h(0.3em)#points-tag(q)]
+        if parts.len() > 1 {
+          parbreak()
+          markup(parts.slice(1).join("\n\n"))
+        }
+      }
+      figures(q, "stem")
+      if q.type == "mcq" {
+        v(0.3em)
+        choices-block(q)
+      }
+      answer-space(q)
+      if style.ids { align(right, id-tag(q)) }
+    },
+  )
+})
+
+// ── 정답·해설 (해설편) ──────────────────────────────────────
+
+#let answer-short(q) = {
+  let a = q.answer
+  if q.type == "mcq" {
+    let picks = if type(a.choice) == array { a.choice } else { (a.choice,) }
+    picks.map(i => mark(i - 1)).join(", ")
+  } else if q.type == "ox" {
+    if a.ox { labels.o } else { labels.x }
+  } else if q.type == "short" {
+    markup(a.text)
+  } else if q.type == "calc" {
+    [#str(a.value)]
+    if "unit" in a [#h(0.2em)#markup(a.unit)]
+  } else {
+    [#labels.essay]
+  }
+}
+
+// 강의자료 출처(파일별로 쪽을 묶는다)와, 바탕이 된 시험 단서가 있으면 그 id를 적는다.
+// "복원"은 한 줄짜리 기억에서 되살린 문제라 실제 출제와 다를 수 있다는 표시다.
+#let sources-line(q) = text(size: 7pt, fill: luma(40%))[
+  #let files = q.sources.map(s => s.file).dedup()
+  #labels.source: #files.map(f => [#f.replace(regex("\\.[A-Za-z]+$"), "") p.#q.sources.filter(s => s.file == f).map(s => str(s.page)).join(", ")]).join("; ")
+  #let based = q.origin.at("modeled_on", default: ())
+  #if based.len() > 0 [
+    #h(0.6em) #labels.based: #based.join(", ") (#labels.origin.at(q.origin.kind))
+  ]
+]
+
+#let solution(q, number, section: none) = block(width: 100%, below: 1.8em, {
+  context [#metadata((id: q.id, number: number, section: section, page: here().page())) <q>]
+  grid(
+    columns: (style.number-width, 1fr),
+    text(weight: "bold", size: style.number-size)[#number.],
+    {
+      let tag = if style.ids { id-tag(q) }
+      if q.type in ("essay", "code") {
+        [*#labels.model* #h(1fr) #tag]
+        block(above: 0.8em, inset: (left: 0.8em), stroke: (left: 1.5pt + luma(70%)), markup(q.answer.model))
+      } else {
+        [*#labels.answer* #h(0.3em) #answer-short(q) #h(1fr) #tag]
+      }
+      if "rubric" in q {
+        block(above: 0.8em)[
+          *#labels.rubric*
+          #for r in q.rubric [
+            - #(labels.paren-points)(r.points) #markup(r.criterion)
+          ]
+        ]
+      }
+      block(above: 0.8em, markup(q.explanation))
+      figures(q, "explanation")
+      sources-line(q)
+    },
+  )
+})
+
+// 해설편 맨 앞의 빠른 정답표. 칸에 안 들어갈 만큼 긴 답은 본문 해설로 돌린다.
+#let answer-table(items) = block(width: 100%, below: 1.6em, layout(size => {
+  let cells = items.map(e => {
+    let full = [#text(weight: "bold")[#e.number] #h(0.4em) #answer-short(e.q)]
+    if measure(full).width > calc.min(size.width * 0.3, 120pt) { [#text(weight: "bold")[#e.number] #h(0.4em) #labels.essay] } else { full }
+  })
+  let widest = calc.max(..cells.map(c => measure(c).width)) + 12pt
+  let cols = calc.clamp(calc.floor(size.width / widest), 2, 8)
+  table(
+    columns: (1fr,) * cols,
+    align: center + horizon,
+    stroke: 0.4pt + luma(60%),
+    inset: 5pt,
+    ..cells
+  )
+}))
+
+#let section-title(title) = block(
+  width: 100%,
+  sticky: true,
+  above: 0.4em,
+  below: 1.4em,
+  inset: (bottom: 4pt),
+  stroke: (bottom: 0.8pt),
+  text(weight: "bold", size: 10.5pt, title),
+)
+
+// ── 문서 공통 설정 ──────────────────────────────────────────
+
+#let base-text(font, body) = {
+  set text(font: font, size: style.size, lang: lang)
+  set par(justify: false, leading: style.leading)
+  set list(indent: 0.3em, body-indent: 0.4em)
+  set raw(theme: none) if not style.highlight
+  show raw: set text(font: "DejaVu Sans Mono", size: style.size * 0.84)
+  show raw.where(block: true): block.with(width: 100%, inset: 6pt, fill: style.code-fill, stroke: style.code-stroke, radius: 2pt)
+  body
+}

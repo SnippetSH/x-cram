@@ -1,0 +1,81 @@
+# 자료 읽어 들이기
+
+입력: `<과목 폴더>/input/lectures/`, `input/exams/` (족보 PDF, 후기 화면, 메모 무엇이든). 시험 자료는 없어도 된다.
+
+## 1. 추출
+
+```bash
+xcram extract <과목 폴더>
+```
+
+`work/extracted/<분류>/<파일>/all.txt`(전체 글, `=== p.N ===`로 쪽 구분)와 쪽 이미지 `pNNN.png`가 생긴다.
+
+- 강의자료는 `all.txt`를 처음부터 끝까지 읽는다.
+- "글이 적은 쪽"으로 표시된 쪽과 그림·표·코드가 핵심인 쪽은 `pNNN.png`를 직접 본다.
+  제목만 있는 표지·간지 쪽은 건너뛰어도 된다. 글에 예제 코드나 표가 통째로 빠져 있는 쪽(제목과 "Examples"만 있는 쪽)은 반드시 본다.
+- 시험 자료는 **모든 쪽의 이미지를 본다.** 그림, 표, 배점, 손글씨 답이 글 추출에서 빠진다.
+- 이미지 파일(후기 화면 등)은 추출되지 않으니 직접 본다.
+
+## 2. 시험 단서 → `work/exam_evidence.json`
+
+스키마: 스킬 폴더의 `schema/exam_evidence.schema.json`. 시험 자료가 하나도 없으면
+`{"sources": [], "items": [], "hints": []}`로 만든다. 꼴:
+
+```json
+{
+  "sources": [
+    { "id": "paper-2022-2-mid", "kind": "exam_paper", "file": "input/exams/mid-2022.pdf",
+      "exam": { "year": 2022, "semester": "2", "name": "중간고사" } },
+    { "id": "rev-2023-2-mid", "kind": "review", "file": "input/exams/reviews.jpg",
+      "exam": { "year": 2023, "semester": "2", "name": "중간고사" }, "credibility": { "upvotes": 59 } }
+  ],
+  "items": [
+    { "id": "2022-2-mid-6", "source": "paper-2022-2-mid", "fidelity": "full", "number": "6", "page": 2,
+      "type": "short", "points": 10, "text": "(시험지의 문장 그대로)", "given": ["code"],
+      "answer": { "status": "inferred", "text": "0x22000204", "confidence": 0.85 }, "keywords": ["bit-band"] },
+    { "id": "2023-2-mid-r5", "source": "rev-2023-2-mid", "fidelity": "recalled",
+      "text": "Bit band 주소 계산하기", "keywords": ["bit-band"] }
+  ],
+  "hints": [
+    { "id": "h-01", "source": "rev-2023-2-mid", "about": "scope", "text": "슬라이드 내용과 수업에서 말로 설명한 내용이 나온다" },
+    { "id": "h-02", "source": "rev-2023-2-mid", "about": "topic_weight", "effect": "up", "text": "어셈블리 비중이 큼", "keywords": ["assembly"] }
+  ]
+}
+```
+
+- 실제 시험지의 문항 → `items`, `fidelity: "full"`. 소문항이 있으면 문항 하나로 두고 `text`에 다 적는다.
+- 후기에 적힌 문제 예시 → `items`, `fidelity: "recalled"`.
+- 시험 전체에 대한 언급 → `hints` (`topic_weight` / `detail` / `format` / `style` / `scope` / `stability`).
+- `text`는 **원문 그대로**. 다듬거나 보태지 않는다. 그림·코드가 주어진 문제는 `given`에 표시한다.
+- 이번 문제집의 범위가 아닌 시험(중간고사 대비인데 기말고사 후기)의 문제 예시와 언급도 그대로 옮긴다. 토픽 가중치에는 쓰지 않고 스타일 참고로 쓴다.
+- id는 `<연도>-<학기>-<시험>-<번호>` 꼴 (`2022-2-mid-3`, 후기는 `2023-2-final-r1`), hints는 `h-01`부터.
+- 출처마다 신뢰도(추천 수)가 보이면 `credibility`에 적는다.
+
+**정답**: 자료에 정답이 있으면 `answer.status: "given"`. 없으면 강의자료로 직접 풀어 `"inferred"`와
+`confidence`를 적고, 못 풀면 `"none"` (받은 강의자료의 범위 밖 문항은 `"none"`으로 둔다). 주어진 정답이 풀이와 다르면 `disagrees_with_given: true`.
+
+```bash
+xcram validate <과목 폴더>     # 단서 수준(papers / recalled / hints / none)이 출력된다
+```
+
+## 3. 과목 파악 → `work/course_profile.json`
+
+자료를 본 근거로 적는다. 형식:
+
+```json
+{
+  "course": "마이크로프로세서응용",
+  "output_lang": "ko",
+  "source_lang": "en",
+  "nature": { "memorization": 0.4, "calculation": 0.2, "code": 0.4, "figure_dependent": 0.2 },
+  "evidence_level": { "중간고사": "papers", "기말고사": "recalled" },
+  "scope": "이번 문제집이 다루는 시험과 범위 (예: 중간고사, Lecture 2~6)",
+  "verification": { "mcq": ["blind_solve", "source_support"] },
+  "figure_tools": ["svg", "matplotlib"],
+  "evidence": ["판단 근거를 한 줄씩"]
+}
+```
+
+- `nature`는 하나로 분류하지 말고 비율로.
+- `verification`은 기본 조합([verify.md](verify.md))과 다르게 하고 싶은 유형만 적는다. 없어도 된다.
+- `scope`: 받은 강의자료가 어느 시험 범위인지 판단한다. 범위 밖 시험의 단서는 스타일 참고로만 쓴다.

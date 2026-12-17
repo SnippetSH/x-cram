@@ -1,0 +1,32 @@
+{
+  "id": "q-0002",
+  "topic": "rc-transient",
+  "angle": "RC 회로의 시정수 계산 (보기에서 고르기)",
+  "round": 1,
+  "type": "mcq",
+  "difficulty": 1,
+  "points": 2,
+  "stem": "$R = 2 \"kΩ\"$, $C = 1 \"μF\"$인 직렬 RC 회로의 시정수는?",
+  "choices": [
+    "$0.5 \"ms\"$",
+    "$1 \"ms\"$",
+    "$2 \"ms\"$",
+    "$4 \"ms\"$",
+    "$20 \"ms\"$"
+  ],
+  "answer": {
+    "choice": 3
+  },
+  "explanation": "$tau = R C = (2 times 10^3)(1 times 10^(-6)) = 2 times 10^(-3) \"s\" = 2 \"ms\"$.",
+  "sources": [
+    {
+      "file": "lec05.pdf",
+      "page": 20
+    }
+  ],
+  "origin": {
+    "kind": "new"
+  },
+  "status": "draft",
+  "rev": 1
+}

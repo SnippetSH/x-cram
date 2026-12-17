@@ -1,0 +1,29 @@
+# x-cram 저장소가 추적하는 것: skill/x-cram/ (배포되는 스킬), install.py, 문서.
+# 아래는 추적하지 않는다.
+
+# 개발하면서 실제 자료로 돌려 보는 과목. 강의자료·족보·후기 등 남의 저작물이 들어 있다.
+/courses/
+
+# 파이썬 · uv (스킬을 실행하면 skill/x-cram/.venv 가 생긴다. uv.lock 은 추적한다)
+.venv/
+__pycache__/
+*.py[cod]
+.ruff_cache/
+.pytest_cache/
+
+# 예시 과목을 빌드하면 생기는 것
+skill/x-cram/examples/*/build/
+skill/x-cram/examples/*/.xcram/
+skill/x-cram/examples/*/work/
+skill/x-cram/examples/*/sets/
+
+# 이 저장소 안에 스킬을 설치했을 때 (install.py --project .)
+/.claude/
+/.agents/
+
+# OS · 편집기
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/
+*.swp

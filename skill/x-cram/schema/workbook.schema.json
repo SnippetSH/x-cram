@@ -1,0 +1,77 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "workbook.schema.json",
+  "title": "x-cram 문제집 구성",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "title",
+    "sections"
+  ],
+  "properties": {
+    "title": {
+      "type": "string",
+      "minLength": 1
+    },
+    "subtitle": {
+      "type": "string"
+    },
+    "lang": {
+      "enum": [
+        "ko",
+        "en"
+      ],
+      "description": "문제집 언어. 없으면 ko. 문제 본문도 이 언어로 쓴다"
+    },
+    "style": {
+      "enum": [
+        "workbook",
+        "csat",
+        "plain"
+      ],
+      "description": "문제지 스타일. 없으면 workbook. workbook: 2단 문제집 / csat: 모의고사 형식 / plain: 1단 나열"
+    },
+    "font": {
+      "description": "본문 글꼴 이름(family). 배열로 적으면 앞의 글꼴에 없는 글자를 뒤의 글꼴로 찍는다. 없으면 빌드가 고른다",
+      "oneOf": [
+        {
+          "type": "string",
+          "minLength": 1
+        },
+        {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "type": "string",
+            "minLength": 1
+          }
+        }
+      ]
+    },
+    "sections": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "title",
+          "questions"
+        ],
+        "properties": {
+          "title": {
+            "type": "string",
+            "minLength": 1
+          },
+          "questions": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "pattern": "^q-[0-9]{4}$"
+            }
+          }
+        }
+      }
+    }
+  }
+}

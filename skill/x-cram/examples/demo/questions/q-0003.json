@@ -1,0 +1,51 @@
+{
+  "id": "q-0003",
+  "topic": "rc-transient",
+  "angle": "그림의 RC 회로에서 특정 시각의 축전기 전압 계산",
+  "round": 1,
+  "type": "calc",
+  "difficulty": 3,
+  "points": 5,
+  "stem": "그림의 회로에서 축전기는 처음에 완전히 방전되어 있다. 스위치 S를 닫고 $t = 2 \"ms\"$가 지났을 때 축전기 양단 전압 $V_C$를 구하시오.",
+  "params": {
+    "V": 10,
+    "R_ohm": 2000,
+    "C_F": 1e-06,
+    "t_s": 0.002
+  },
+  "answer": {
+    "value": 6.32,
+    "unit": "V",
+    "tolerance": 0.01
+  },
+  "explanation": "시정수는 $tau = R C = 2 \"ms\"$이므로 $t = tau$이다. 충전 전압은 $V_C (t) = V (1 - e^(-t slash tau))$이므로 $V_C = 10 (1 - e^(-1)) approx 6.32 \"V\"$.",
+  "figures": [
+    {
+      "id": "fig1",
+      "kind": "svg",
+      "file": "assets/q-0003/fig1.svg",
+      "where": "stem",
+      "alt": "10 V 직류 전원, 열린 스위치 S, 2 kΩ 저항 R, 1 μF 축전기 C가 한 고리로 직렬 연결된 회로"
+    },
+    {
+      "id": "fig2",
+      "kind": "matplotlib",
+      "source": "assets/q-0003/fig2.py",
+      "file": "assets/q-0003/fig2.svg",
+      "where": "explanation",
+      "alt": "0 V에서 시작해 10 V로 수렴하는 충전 곡선. t = 2 ms에서 6.32 V인 점이 표시되어 있다"
+    }
+  ],
+  "sources": [
+    {
+      "file": "lec05.pdf",
+      "page": 22
+    }
+  ],
+  "origin": {
+    "kind": "new"
+  },
+  "status": "draft",
+  "rev": 2,
+  "solution_check": "assets/q-0003/check.py"
+}

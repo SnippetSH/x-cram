@@ -1,0 +1,427 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "question.schema.json",
+  "title": "x-cram 문제 1개",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "id",
+    "topic",
+    "type",
+    "points",
+    "stem",
+    "answer",
+    "explanation",
+    "sources",
+    "origin",
+    "status",
+    "rev"
+  ],
+  "properties": {
+    "id": {
+      "type": "string",
+      "pattern": "^q-[0-9]{4}$",
+      "description": "파일 이름과 같아야 한다"
+    },
+    "topic": {
+      "type": "string",
+      "minLength": 1
+    },
+    "angle": {
+      "type": "string",
+      "minLength": 1,
+      "description": "이 토픽을 어떤 각도로 물었는지 한 줄. 다음 회차가 겹치지 않게 고르는 데 쓴다"
+    },
+    "round": {
+      "type": "integer",
+      "minimum": 1,
+      "description": "이 문제를 만든 회차. 없으면 1"
+    },
+    "variant_of": {
+      "type": "string",
+      "pattern": "^q-[0-9]{4}$",
+      "description": "수치·조건만 바꾼 변형이면 원래 문제의 id"
+    },
+    "type": {
+      "enum": [
+        "mcq",
+        "ox",
+        "short",
+        "calc",
+        "essay",
+        "code"
+      ]
+    },
+    "difficulty": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 5
+    },
+    "points": {
+      "type": "number",
+      "exclusiveMinimum": 0
+    },
+    "stem": {
+      "type": "string",
+      "minLength": 1,
+      "description": "Typst 마크업"
+    },
+    "choices": {
+      "type": "array",
+      "minItems": 2,
+      "maxItems": 10,
+      "items": {
+        "type": "string",
+        "minLength": 1
+      }
+    },
+    "answer": {
+      "type": "object"
+    },
+    "rubric": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "points",
+          "criterion"
+        ],
+        "properties": {
+          "points": {
+            "type": "number",
+            "exclusiveMinimum": 0
+          },
+          "criterion": {
+            "type": "string",
+            "minLength": 1,
+            "description": "Typst 마크업"
+          }
+        }
+      }
+    },
+    "explanation": {
+      "type": "string",
+      "minLength": 1,
+      "description": "Typst 마크업"
+    },
+    "space": {
+      "type": "number",
+      "minimum": 0,
+      "description": "풀이 공간 높이(cm). 없으면 유형별 기본값"
+    },
+    "params": {
+      "type": "object",
+      "description": "그림과 정답이 함께 의존하는 수치"
+    },
+    "solution_check": {
+      "type": "string",
+      "description": "params에서 정답을 다시 계산하는 스크립트 경로 (과목 폴더 기준)"
+    },
+    "figures": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "id",
+          "kind",
+          "file",
+          "where",
+          "alt"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "minLength": 1
+          },
+          "kind": {
+            "enum": [
+              "svg",
+              "matplotlib",
+              "schemdraw",
+              "graphviz",
+              "rdkit",
+              "crop"
+            ]
+          },
+          "file": {
+            "type": "string",
+            "description": "렌더에 쓰는 파일 경로 (과목 폴더 기준)"
+          },
+          "source": {
+            "type": "string",
+            "description": "file을 만들어내는 소스 경로. kind가 svg·crop이면 없음"
+          },
+          "where": {
+            "enum": [
+              "stem",
+              "explanation"
+            ]
+          },
+          "width": {
+            "type": "number",
+            "exclusiveMinimum": 0,
+            "maximum": 1,
+            "description": "단 너비 대비 비율"
+          },
+          "alt": {
+            "type": "string",
+            "minLength": 1,
+            "description": "그림이 무엇을 보여주는지 글로 설명"
+          }
+        }
+      }
+    },
+    "sources": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "file",
+          "page"
+        ],
+        "properties": {
+          "file": {
+            "type": "string",
+            "minLength": 1
+          },
+          "page": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "note": {
+            "type": "string"
+          }
+        }
+      }
+    },
+    "origin": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "kind"
+      ],
+      "properties": {
+        "kind": {
+          "enum": [
+            "variant",
+            "reconstructed",
+            "new",
+            "fusion"
+          ],
+          "description": "variant: 원문 문항의 조건·수치·방향을 바꿈 / reconstructed: 기억으로 옮긴 한 줄 단서를 온전한 문제로 되살림 / new: 단서가 안 물어본 각도 / fusion: 토픽 결합"
+        },
+        "modeled_on": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "바탕이 된 시험 단서의 id (exam_evidence.json의 items·hints)"
+        }
+      }
+    },
+    "status": {
+      "enum": [
+        "draft",
+        "verified",
+        "flagged"
+      ]
+    },
+    "flag_reason": {
+      "type": "string"
+    },
+    "rev": {
+      "type": "integer",
+      "minimum": 1
+    }
+  },
+  "allOf": [
+    {
+      "if": {
+        "properties": {
+          "type": {
+            "const": "mcq"
+          }
+        }
+      },
+      "then": {
+        "required": [
+          "choices"
+        ],
+        "properties": {
+          "answer": {
+            "additionalProperties": false,
+            "required": [
+              "choice"
+            ],
+            "properties": {
+              "choice": {
+                "description": "1부터 세는 보기 번호. 복수 정답이면 배열",
+                "oneOf": [
+                  {
+                    "type": "integer",
+                    "minimum": 1
+                  },
+                  {
+                    "type": "array",
+                    "minItems": 1,
+                    "uniqueItems": true,
+                    "items": {
+                      "type": "integer",
+                      "minimum": 1
+                    }
+                  }
+                ]
+              }
+            }
+          }
+        }
+      },
+      "else": {
+        "not": {
+          "required": [
+            "choices"
+          ]
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "type": {
+            "const": "ox"
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "answer": {
+            "additionalProperties": false,
+            "required": [
+              "ox"
+            ],
+            "properties": {
+              "ox": {
+                "type": "boolean",
+                "description": "true = O, false = X"
+              }
+            }
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "type": {
+            "const": "short"
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "answer": {
+            "additionalProperties": false,
+            "required": [
+              "text"
+            ],
+            "properties": {
+              "text": {
+                "type": "string",
+                "minLength": 1,
+                "description": "Typst 마크업"
+              },
+              "accept": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                },
+                "description": "정답으로 인정하는 다른 표기"
+              }
+            }
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "type": {
+            "const": "calc"
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "answer": {
+            "additionalProperties": false,
+            "required": [
+              "value"
+            ],
+            "properties": {
+              "value": {
+                "type": "number"
+              },
+              "unit": {
+                "type": "string",
+                "description": "Typst 마크업"
+              },
+              "tolerance": {
+                "type": "number",
+                "minimum": 0,
+                "description": "허용 상대 오차"
+              }
+            }
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "type": {
+            "enum": [
+              "essay",
+              "code"
+            ]
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "answer": {
+            "additionalProperties": false,
+            "required": [
+              "model"
+            ],
+            "properties": {
+              "model": {
+                "type": "string",
+                "minLength": 1,
+                "description": "모범답안. Typst 마크업"
+              }
+            }
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "type": {
+            "const": "essay"
+          }
+        }
+      },
+      "then": {
+        "required": [
+          "rubric"
+        ]
+      }
+    }
+  ]
+}

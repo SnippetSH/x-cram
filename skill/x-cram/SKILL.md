@@ -1,0 +1,152 @@
+---
+name: x-cram
+description: 강의자료와 시험 자료(족보, 수강 후기)로 시험 대비 요약집과 예상 문제집 PDF를 만든다. "이 과목 문제집 만들어줘", "족보 스타일로 예상 문제 뽑아줘", "시험 대비 자료 만들어줘" 같은 요청과, 이미 만든 문제집의 문제를 고치거나 문제지 스타일을 바꾸는 요청에 쓴다.
+argument-hint: "[과목 폴더] [workbook|csat|plain] [ko|en]"
+---
+
+# x-cram
+
+강의자료 + 시험 단서 → 과목 파악 → 요약 → 스타일 분석 → 새 문제(JSON) → 검증 → Typst 문제집.
+
+호출할 때 받은 인자(없을 수 있다): $ARGUMENTS
+
+## 도구 실행
+
+도구·템플릿·스키마는 모두 이 스킬 폴더 안에 있다. 사용자의 과목 폴더는 어디에 있어도 된다.
+
+```bash
+uv run --project "${CLAUDE_SKILL_DIR}" "${CLAUDE_SKILL_DIR}/tools/xcram.py" <명령> ...
+```
+
+이 문서와 참조 문서에서는 위 명령을 `xcram <명령>`으로 줄여 쓴다. 실제로 실행할 때는 줄이지 않은 꼴로 쓴다.
+위 명령의 경로가 달러 기호로 시작하는 변수 꼴 그대로 보인다면(치환을 지원하지 않는 에이전트),
+이 SKILL.md가 있는 폴더의 절대 경로로 바꿔 쓴다. 그 변수는 셸 환경변수가 아니므로 그대로 실행하면 빈 값이 되어 실패한다.
+
+| 명령 | 하는 일 |
+|---|---|
+| `xcram doctor` | 설치 점검: typst, 스타일별로 쓰일 글꼴 |
+| `xcram init <폴더>` | 과목 폴더 뼈대 만들기 |
+| `xcram extract <과목 폴더>` | 입력 자료 → 쪽별 글과 이미지 |
+| `xcram validate <과목 폴더>` | 스키마·참조 검사, 시험 단서 수준 |
+| `xcram figure <과목 폴더> [id]` | 그림 생성·규칙 검사·미리보기 |
+| `xcram build <과목 폴더> [--style S] [--all-styles] [--summary] [--set 이름]` | 문제편·해설편·요약집 PDF |
+| `xcram verify status\|prepare\|grade\|recompute\|record <과목 폴더> …` | 검증 |
+| `xcram pool <과목 폴더>` | 이미 낸 문제를 토픽·각도별로 보기, 다음 회차와 다음 문제 id |
+| `xcram similar <과목 폴더> [id]` | 서로 비슷한 문제, 시험 단서와 비슷한 문제 찾기 |
+| `xcram draw <과목 폴더> --count N` | 풀에서 뽑아 새 세트 만들기 |
+| `xcram styles` | 고를 수 있는 문제지 스타일 |
+| `xcram fonts [과목 폴더]` | 글꼴 확인: 폴더에 든 글꼴 이름, 스타일별로 실제 쓰일 글꼴 |
+
+## 먼저 할 것
+
+1. `xcram doctor`를 돌린다. typst가 없다고 나오면 출력된 설치 방법을 사용자에게 알리고 멈춘다
+   (사용자가 설치해 달라고 하면 그때 설치한다). `uv`가 없으면 https://docs.astral.sh/uv/ 의 설치 방법을 안내한다.
+2. **과목 폴더**를 정한다. 인자로 받았으면 그것, 아니면 현재 폴더에 `input/`이 있으면 현재 폴더.
+   둘 다 아니면 사용자에게 자료가 어디 있는지 묻고 `xcram init <폴더>`로 뼈대를 만든 뒤
+   자료를 `input/lectures/`, `input/exams/`에 넣게 한다 (사용자가 파일을 건네주면 직접 넣는다).
+3. **무슨 요청인지** 가린다.
+
+| 요청 | 할 일 |
+|---|---|
+| 처음부터 만들기 (`questions/`가 비어 있다) | 아래 "만드는 순서" 전체 |
+| **이미 문제집이 있는 폴더에서 다시 "만들어줘"**, "한 회 더", "다른 문제로" | 새 회차를 만든다: [references/rounds.md](references/rounds.md). 기존 문제는 그대로 둔다 |
+| "있는 문제로 섞어서", "N문제만 뽑아줘" | 풀에서 뽑기: [references/rounds.md](references/rounds.md)의 `xcram draw` |
+| "12번 고쳐줘", "7번 빼줘", 순서 바꾸기 | [references/fix.md](references/fix.md) |
+| 스타일만 바꾸기 | `workbook.json`의 `style`을 고치고 `xcram build`. 문제와 검증 기록은 그대로다 |
+| 글꼴 바꾸기, "이 글꼴로 해줘" | 아래 "글꼴". 문제와 검증 기록은 그대로다 |
+| 자료가 추가됨 | 추출부터 다시. 이미 있는 산출물은 고쳐 쓴다 |
+
+## 시작할 때 정하는 것
+
+| 항목 | 정하는 법 | 적는 곳 |
+|---|---|---|
+| 문제지 스타일 | **사용자가 말하지 않았으면 묻는다** (아래 세 가지) | `workbook.json`의 `style` |
+| 언어 | 말하지 않았으면 한국어(`ko`). 묻지 않는다 | `workbook.json`의 `lang`, `course_profile.json`의 `output_lang` |
+| 문항 수 | 말하지 않았으면: 시험 단서에 문항 수가 있으면 그 1.5~2배, 없으면 20 | `work/blueprint.json` |
+
+스타일 세 가지 (`xcram styles`):
+
+| `style` | 생김새 |
+|---|---|
+| `workbook` | 2단 문제집. 섹션 제목, 풀이 공간, 문제마다 id 표시. 공부용으로 무난하다 |
+| `csat` | 한국 모의고사(수능) 형식. 2단에 가운데 세로선, 명조 계열, 배점은 발문 끝, 문제가 단 높이에 맞춰 벌어진다 |
+| `plain` | 1단 나열. 제목 아래로 문제만 차례로 놓인다. 대학 기출 시험지 꼴 |
+
+스타일은 조판만 바꾼다. 나중에 바꿔도 문제를 다시 만들거나 검증할 필요가 없으므로,
+사용자가 고르기 어려워하면 `xcram build <과목 폴더> --all-styles`로 셋 다 뽑아 보여주고 고르게 한다.
+
+시험이 영어로 출제된다는 단서가 있어도 사용자가 정하지 않았으면 한국어로 만들고, 그 사실을 마지막에 알린다.
+
+## 글꼴
+
+말이 없으면 스킬에 묶인 글꼴을 쓴다: `workbook`·`plain`은 Pretendard(고딕), `csat`는 Noto Serif KR(명조).
+사용자가 다른 글꼴을 원하면:
+
+| 사용자가 준 것 | 할 일 |
+|---|---|
+| 글꼴 **파일** (`.ttf` / `.otf` / `.ttc`) | 과목 폴더의 `fonts/`에 넣는다. 그것만으로 그 과목의 모든 스타일이 그 글꼴로 조판된다 |
+| 컴퓨터에 깔린 글꼴의 **이름** ("맑은 고딕으로") | `workbook.json`에 `"font": "Malgun Gothic"`처럼 글꼴 이름(family)을 적는다 |
+| 스타일마다 다르게, 또는 여러 글꼴 중 하나만 | `workbook.json`의 `font`에 쓸 글꼴 이름을 적는다. `font`가 `fonts/` 폴더보다 먼저다 |
+
+그다음 반드시 확인한다:
+
+```bash
+xcram fonts <과목 폴더>     # 폴더에 든 글꼴의 이름, 굵은 굵기·한글 유무, 스타일별로 실제 쓰일 글꼴
+xcram build <과목 폴더>     # 빌드 완료 줄에 쓰인 글꼴이 찍힌다
+```
+
+- `font`에는 파일 이름이 아니라 `xcram fonts`가 보여주는 **글꼴 이름**을 적는다. 없는 이름이면 빌드가 멈추고 알려준다.
+- 그 글꼴에 한글이 없으면 한글만 묶인 글꼴로 찍힌다 (영문 글꼴을 골라도 깨지지 않는다). `xcram fonts`가 "한글 없음"으로 알려주면 사용자에게 그렇게 된다고 말한다.
+- 굵은 굵기 파일이 없는 글꼴은 제목·문제 번호의 굵은 글씨가 보통 굵기로 찍힌다. "굵은 굵기 없음"이 나오면 사용자에게 Bold 파일도 달라고 하거나 그대로 갈지 묻는다.
+- 사용자가 준 글꼴 파일은 과목 폴더에만 둔다. 스킬 폴더의 `fonts/`에 넣지 않는다 (재배포해도 되는 글꼴인지 알 수 없다).
+- 글꼴을 바꾼 뒤에는 `build/preview/`의 미리보기 하나를 열어 실제로 바뀌었는지 본다.
+
+## 만드는 순서
+
+각 단계를 시작할 때 해당 참조 문서를 읽는다. 산출물이 이미 있는 단계는 건너뛴다 (사용자가 "다시"라고 하면 다시 한다).
+
+| 단계 | 참조 문서 | 산출물 |
+|---|---|---|
+| 1. 읽어 들이기 | [references/ingest.md](references/ingest.md) | `work/extracted/`, `work/exam_evidence.json`, `work/course_profile.json` |
+| 2. 분석 | [references/analyze.md](references/analyze.md) | `work/topic_map.json`, `work/summary/*.typ`, `work/style_profile.json` |
+| 3. 문제 만들기 | [references/generate.md](references/generate.md), [references/authoring.md](references/authoring.md) | `work/blueprint.json`, `questions/q-*.json`, `workbook.json` |
+| 3-1. 그림 | [references/figure.md](references/figure.md) | `assets/` |
+| 4. 검증 | [references/verify.md](references/verify.md) | `work/verify_ledger.json`, 문제의 `status` |
+| 5. 빌드 | `xcram build <과목 폴더>` | `build/workbook.pdf`, `solutions.pdf`, `summary.pdf` |
+
+끊지 말고 끝까지 간다. 사용자에게 꼭 물어야 하는 것은 과목 폴더(모를 때)와 스타일(말하지 않았을 때)뿐이다.
+
+## 과목 폴더
+
+```
+<과목 폴더>/
+├── input/lectures/        강의자료 (PDF 권장)
+├── input/exams/           족보, 후기 화면, 메모 (없어도 된다)
+├── work/                  분석 산출물, 검증 기록
+├── questions/q-0001.json  문제 1개 = 파일 1개
+├── assets/q-0001/         그 문제의 그림과 확인 스크립트
+├── workbook.json          제목, 스타일, 언어, 문제 순서 (1회)
+├── sets/2.json            다른 세트: 다음 회차, 풀에서 뽑은 조합
+├── build/                 PDF, 미리보기, 번호 대응표 (직접 고치지 않는다)
+└── .xcram/                템플릿 사본 (빌드가 관리한다. 고치지 않는다)
+```
+
+## 규칙
+
+- **`build/`와 `.xcram/`은 고치지 않는다.** 문제집을 바꾸려면 `questions/`, `assets/`, `workbook.json`을 고치고 다시 빌드한다.
+- **문제 번호는 JSON에 없다.** 순서는 `workbook.json`(또는 `sets/<이름>.json`)이 정한다. 사용자가 "12번"이라고 하면 `build/manifest.json`(세트는 `build/<이름>/manifest.json`)에서 id를 찾는다.
+- **문제는 지우지 않는다.** 다시 만들 때도 기존 문제 파일을 덮어쓰지 않고 새 id로 더한다.
+- **문제의 `status`는 검증 도구가 붙인다.** 손으로 `verified`로 바꾸지 않는다.
+- **강의자료에 근거가 없는 내용은 쓰지 않는다.** 요약의 모든 항목과 모든 문제는 강의자료의 (파일, 쪽)을 단다.
+- 고친 뒤에는 빌드하고 `build/preview/q-XXXX.png`를 열어 눈으로 확인한다.
+- 스키마는 스킬 폴더의 `schema/`, 완성된 예시는 `examples/demo/`에 있다.
+
+## 마지막 보고에 넣을 것
+
+- 만든 파일의 위치 (`build/workbook.pdf` 등)
+- 과목을 어떻게 파악했는지: 성격, 시험 단서 수준(`papers` / `recalled` / `hints` / `none`), 범위
+- 가중치가 높은 토픽 몇 개와 그 근거
+- 검증에서 탈락해 고쳤거나 뺀 문제
+- 기본값으로 정한 것(언어, 문항 수)과 확신이 낮은 것 (족보 정답을 추정한 문항, 슬라이드에 직접 없고 추론에 기댄 문제)
+- 스타일은 `workbook.json`의 `style`만 바꿔 다시 빌드하면 된다는 것
+- 다시 부르면 겹치지 않는 새 회차가 만들어지고, 있는 문제를 섞어 뽑을 수도 있다는 것

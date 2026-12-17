@@ -1,0 +1,306 @@
+#!/usr/bin/env python3
+"""문제 JSON → 문제집 PDF.
+
+    xcram build <과목 폴더>                 # 한 번 빌드 (workbook.json의 style로)
+    xcram build <과목 폴더> --style csat    # 이번만 다른 스타일로
+    xcram build <과목 폴더> --all-styles    # 세 스타일 모두 따로 뽑기 (workbook-<스타일>.pdf)
+    xcram build <과목 폴더> --set 2         # 다른 세트(sets/2.json)를 build/2/ 에 뽑는다
+    xcram build <과목 폴더> --summary       # 요약집만 (문제를 만들기 전에도 된다)
+    xcram build <과목 폴더> --watch         # 빌드 후 문제편을 계속 지켜보며 갱신
+    xcram build <과목 폴더> --force         # 캐시를 무시하고 모든 문제를 다시 검사
+
+스타일: workbook(2단 문제집) / csat(모의고사 형식) / plain(1단 나열)
+
+순서:
+  1. 스키마·참조 검사, 그림 생성·검사
+  2. 내용이 바뀐 문제만 단독 컴파일 → 문법 오류를 문제 id와 필드로 짚고, 미리보기 PNG를 만든다
+  3. 문제편·해설편·요약집 전체 컴파일
+  4. 표시 번호 ↔ id ↔ 쪽수 대응표(build/manifest.json) 작성
+  5. 검증이 남은 문제와 탈락한 문제를 알린다
+"""
+
+from __future__ import annotations
+
+import argparse
+import hashlib
+import json
+import os
+import sys
+import tempfile
+import time
+from concurrent.futures import ThreadPoolExecutor
+from datetime import datetime
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from figure import print_report, process_course  # noqa: E402
+from typst_env import STYLES, TEMPLATES, common_args, pick_font, require_typst, resolve_style, sync_templates, typst  # noqa: E402
+from validate import content_hash, evidence_summary, load_course, markup_fields, summary_warnings  # noqa: E402
+from verify import settle, verification_states  # noqa: E402
+
+MODES = {"exam": "workbook", "solutions": "solutions"}
+PREVIEW_PPI = "160"
+
+
+def failing_fields(course_path: Path, q: dict, base: list[str], templates: Path) -> list[tuple[str, str]]:
+    """컴파일되지 않는 문제에서 어느 본문 필드가 틀렸는지 찾는다."""
+    bad = []
+    with tempfile.TemporaryDirectory() as tmp:
+        for name, text in markup_fields(q):
+            r = typst(
+                course_path, "compile", *base, "--input", f"text={text}", "--diagnostic-format", "short",
+                str(templates / "field.typ"), str(Path(tmp) / "field.pdf"),
+            )
+            if r.returncode != 0:
+                msgs = [ln.split("error: ", 1)[1] for ln in r.stderr.splitlines() if "error: " in ln]
+                bad.append((name, "; ".join(msgs) or r.stderr.strip()))
+    return bad
+
+
+def templates_hash() -> str:
+    h = hashlib.sha256()
+    for p in sorted(TEMPLATES.glob("*.typ")):
+        h.update(p.name.encode())
+        h.update(p.read_bytes())
+    return h.hexdigest()[:16]
+
+
+def load_json(path: Path, default):
+    try:
+        return json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError):
+        return default
+
+
+def write_json(path: Path, data) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(data, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+
+
+def compile_books(course_path: Path, workbook: dict, lang: str, style: str, templates: Path, out_dir: Path, set_name: str | None, suffix: str = "") -> str | None:
+    """문제편과 해설편을 한 스타일로 컴파일한다. 실패하면 오류 메시지를 돌려준다."""
+    font = pick_font(workbook, style, course_path)
+    base = common_args(course_path, font, lang, style, set_name)
+    for mode, stem in MODES.items():
+        out = out_dir / f"{stem}{suffix}.pdf"
+        r = typst(course_path, "compile", *base, "--input", f"mode={mode}", str(templates / "workbook.typ"), str(out))
+        if r.returncode != 0:
+            return f"{out.name} 컴파일 실패 (스타일 {style})\n{r.stderr.strip()}"
+        if r.stderr.strip():
+            print(r.stderr.strip())
+    return None
+
+
+def compile_summary(course_path: Path, workbook: dict, base: list[str], templates: Path) -> tuple[bool, str | None]:
+    """work/summary/*.typ 을 이름순으로 이어 붙여 summary.pdf를 만든다. (만들었는지, 오류)를 돌려준다."""
+    topic_files = sorted(p.name for p in (course_path / "work" / "summary").glob("*.typ"))
+    if not topic_files:
+        return False, None
+    profile = load_json(course_path / "work" / "course_profile.json", {})
+    title = workbook.get("title") or profile.get("course") or course_path.name
+    (course_path / "build").mkdir(exist_ok=True)
+    r = typst(
+        course_path, "compile", *base, "--input", "topics=" + ",".join(topic_files), "--input", f"title={title}",
+        "--diagnostic-format", "short", str(templates / "summary.typ"), str(course_path / "build" / "summary.pdf"),
+    )
+    if r.returncode != 0:
+        return False, f"summary.pdf 컴파일 실패 (work/summary/)\n{r.stderr.strip()}"
+    return True, None
+
+
+def main(argv: list[str] | None = None) -> int:
+    ap = argparse.ArgumentParser(prog="xcram build", description="문제 JSON → 문제집 PDF")
+    ap.add_argument("course", type=Path, help="과목 폴더")
+    ap.add_argument("--style", choices=STYLES, help="이번 빌드에만 쓸 스타일 (없으면 workbook.json의 style)")
+    ap.add_argument("--all-styles", action="store_true", help="세 스타일을 workbook-<스타일>.pdf 로 모두 뽑는다")
+    ap.add_argument("--set", dest="set_name", metavar="이름", help="workbook.json 대신 sets/<이름>.json을 빌드한다 (결과는 build/<이름>/)")
+    ap.add_argument("--summary", action="store_true", help="요약집(build/summary.pdf)만 만든다")
+    ap.add_argument("--force", action="store_true", help="캐시를 무시하고 모든 문제를 다시 검사")
+    ap.add_argument("--watch", action="store_true", help="빌드 후 문제편을 지켜보며 저장할 때마다 갱신")
+    opts = ap.parse_args(argv)
+
+    require_typst()
+    course_path = opts.course.resolve()
+    if not course_path.is_dir():
+        sys.exit(f"오류  과목 폴더가 없다: {course_path}")
+
+    t0 = time.perf_counter()
+
+    # 1. 검사 ────────────────────────────────────────────────
+    course = load_course(course_path, opts.set_name)
+    if not course.errors and course.questions:
+        # 내용이 바뀐 문제에 남은 낡은 verified / flagged 표시를 먼저 걷어낸다 (status는 해시에 들어가지 않는다).
+        settle(course)
+        course = load_course(course_path, opts.set_name)
+    for w in course.warnings + summary_warnings(course_path):
+        print(f"주의  {w}")
+    if course.errors:
+        for e in course.errors:
+            print(f"오류  {e}")
+        print(f"\n검사 실패: 오류 {len(course.errors)}개. 빌드하지 않았다.")
+        return 1
+    if opts.summary:
+        profile = load_json(course_path / "work" / "course_profile.json", {})
+        lang = course.workbook.get("lang") or profile.get("output_lang", "ko")
+        style = resolve_style(course.workbook, opts.style)
+        font = pick_font(course.workbook, "workbook", course_path)
+        made, err = compile_summary(course_path, course.workbook, common_args(course_path, font, lang, style), sync_templates(course_path))
+        if err:
+            print(f"오류  {err}")
+            return 1
+        print(f"요약집  {course_path / 'build' / 'summary.pdf'}" if made else "work/summary/ 에 .typ 파일이 없다.")
+        return 0 if made else 1
+    if not course.workbook:
+        summary = evidence_summary(course)
+        if summary:
+            print(summary)
+        print("아직 workbook.json이 없다. 문제를 만든 뒤에 빌드한다.")
+        return 1
+
+    build_dir = course_path / "build" / opts.set_name if opts.set_name else course_path / "build"
+    preview_dir = build_dir / "preview"
+    preview_dir.mkdir(parents=True, exist_ok=True)
+    style = resolve_style(course.workbook, opts.style)
+    font = pick_font(course.workbook, style, course_path)
+    lang = course.workbook.get("lang", "ko")
+    base = common_args(course_path, font, lang, style, opts.set_name)
+    templates = sync_templates(course_path)
+
+    # 1-1. 그림: 소스가 바뀐 것만 다시 만들고 규칙을 검사한다
+    fig_report = process_course(course, force=opts.force, font=font, style=style)
+    print_report(fig_report)
+    if fig_report.errors:
+        print(f"\n그림 오류 {len(fig_report.errors)}개. 문제집은 갱신하지 않았다.")
+        return 1
+
+    # 2. 바뀐 문제만 단독 컴파일 ──────────────────────────────
+    state_path = build_dir / ".state.json"
+    state = load_json(state_path, {})
+    # 번호·글꼴·템플릿·스타일이 바뀌면 미리보기도 달라지므로 전부 다시 만든다.
+    env = {"templates": templates_hash(), "font": font, "lang": lang, "style": style, "order": course.ordered_ids}
+    stale_all = opts.force or state.get("env") != env
+    old_hashes = {} if stale_all else state.get("questions", {})
+
+    hashes = {qid: content_hash(course_path, q) for qid, q in course.questions.items()}
+    in_set = set(course.ordered_ids) if opts.set_name else set(hashes)  # 세트 빌드는 그 세트의 문제만 검사한다
+    changed = [
+        qid
+        for qid in sorted(in_set)
+        if old_hashes.get(qid) != hashes[qid] or not (preview_dir / f"{qid}.png").is_file()
+    ]
+
+    def check(qid: str):
+        r = typst(
+            course_path, "compile", *base, "--input", f"qid={qid}", "--ppi", PREVIEW_PPI,
+            "--diagnostic-format", "short", str(templates / "single.typ"), str(preview_dir / f"{qid}.png"),
+        )
+        return qid, r
+
+    failed = {}
+    with ThreadPoolExecutor(max_workers=os.cpu_count() or 4) as pool:
+        for qid, r in pool.map(check, changed):
+            if r.returncode != 0:
+                failed[qid] = r.stderr.strip()
+                (preview_dir / f"{qid}.png").unlink(missing_ok=True)
+
+    for qid in set(state.get("questions", {})) - in_set:
+        (preview_dir / f"{qid}.png").unlink(missing_ok=True)
+
+    # 실패한 문제는 기록하지 않아 다음 빌드에서 다시 검사된다.
+    write_json(state_path, {"env": env, "questions": {qid: hashes[qid] for qid in in_set if qid not in failed}})
+
+    if failed:
+        for qid, msg in failed.items():
+            print(f"\n오류  {qid}: Typst 컴파일 실패 (questions/{qid}.json)")
+            fields = failing_fields(course_path, course.questions[qid], base, templates)
+            for name, why in fields:
+                print(f"      {name}: {why}")
+            if not fields:  # 본문 마크업이 아닌 곳(그림 등)에서 난 오류
+                for line in msg.splitlines():
+                    print(f"      {line}")
+        print(f"\n문제 {len(failed)}개가 컴파일되지 않는다. 문제집은 갱신하지 않았다.")
+        return 1
+
+    # 3. 전체 컴파일 ─────────────────────────────────────────
+    err = compile_books(course_path, course.workbook, lang, style, templates, build_dir, opts.set_name)
+    if err:
+        print(f"오류  {err}")
+        return 1
+    outputs = ["workbook.pdf", "solutions.pdf"]
+    if opts.all_styles:
+        for s in STYLES:
+            err = compile_books(course_path, course.workbook, lang, s, templates, build_dir, opts.set_name, suffix=f"-{s}")
+            if err:
+                print(f"오류  {err}")
+                return 1
+            outputs += [f"workbook-{s}.pdf", f"solutions-{s}.pdf"]
+
+    # 요약집: work/summary/*.typ 이 있으면 이름순으로 이어 붙인다.
+    if not opts.set_name:  # 요약집은 과목에 하나다. 기본 빌드에서만 만든다
+        made, err = compile_summary(course_path, course.workbook, base, templates)
+        if err:
+            print(f"오류  {err}")
+            return 1
+        if made:
+            outputs.append("summary.pdf")
+
+    # 4. 번호 ↔ id ↔ 쪽수 ────────────────────────────────────
+    def positions(mode: str) -> list[dict]:
+        r = typst(
+            course_path, "eval", *base, "--input", f"mode={mode}", "--in", str(templates / "workbook.typ"),
+            "query(<q>).map(m => m.value)",
+        )
+        if r.returncode != 0:
+            sys.exit(f"오류  대응표 추출 실패\n{r.stderr}")
+        return json.loads(r.stdout)
+
+    sol_pages = {m["id"]: m["page"] for m in positions("solutions")}
+    manifest = {
+        "title": course.workbook["title"],
+        "set": opts.set_name or "workbook",
+        "built_at": datetime.now().astimezone().isoformat(timespec="seconds"),
+        "style": style,
+        "lang": lang,
+        "font": font,
+        "questions": [
+            {
+                "number": m["number"],
+                "id": m["id"],
+                "section": m["section"],
+                "type": course.questions[m["id"]]["type"],
+                "status": course.questions[m["id"]]["status"],
+                "origin": course.questions[m["id"]]["origin"]["kind"],
+                "round": course.questions[m["id"]].get("round", 1),
+                "page": m["page"],
+                "solution_page": sol_pages.get(m["id"]),
+                "hash": hashes[m["id"]],
+            }
+            for m in positions("exam")
+        ],
+    }
+    write_json(build_dir / "manifest.json", manifest)
+
+    # 5. 검증 상태 ───────────────────────────────────────────
+    states = verification_states(course, hashes)
+    unverified = [qid for qid in course.ordered_ids if states[qid]["verdict"] == "pending"]
+    flagged = [qid for qid in course.ordered_ids if states[qid]["verdict"] == "flagged"]
+
+    elapsed = time.perf_counter() - t0
+    print(f"빌드 완료 ({elapsed:.2f}초) · 문제 {len(manifest['questions'])}개 · 스타일 {style} · 언어 {lang} · 글꼴 {font}")
+    print(f"  다시 검사한 문제 {len(changed)}개" + (f": {', '.join(changed)}" if changed else ""))
+    print(f"  {build_dir}/")
+    print("    " + " · ".join(outputs + ["manifest.json", "preview/"]))
+    if unverified:
+        print(f"  검증 필요 {len(unverified)}개: {', '.join(unverified)}")
+    if flagged:
+        print(f"  검증 탈락 {len(flagged)}개: {', '.join(flagged)}")
+
+    if opts.watch:
+        print("\n문제편을 지켜보는 중. 문제 JSON을 저장하면 workbook.pdf가 갱신된다. (Ctrl+C로 종료)")
+        os.chdir(course_path)
+        os.execvp("typst", ["typst", "watch", *base, "--input", "mode=exam", str(templates / "workbook.typ"), str(build_dir / "workbook.pdf")])
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

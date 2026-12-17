@@ -1,0 +1,33 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 225 96" width="225pt" height="96pt">
+  <g fill="none" stroke="black" stroke-width="1.1" stroke-linecap="round" stroke-linejoin="round">
+    <!-- 전원 -->
+    <line x1="40" y1="22" x2="40" y2="50"/>
+    <line x1="30" y1="50" x2="50" y2="50"/>
+    <line x1="34.5" y1="59" x2="45.5" y2="59" stroke-width="2.4"/>
+    <line x1="40" y1="59" x2="40" y2="88"/>
+    <!-- 윗변: 스위치 → 저항 -->
+    <line x1="40" y1="22" x2="62" y2="22"/>
+    <line x1="62" y1="22" x2="82" y2="11"/>
+    <line x1="84" y1="22" x2="105" y2="22"/>
+    <polyline points="105,22 108,16 113.5,28 119,16 124.5,28 130,16 135.5,28 138,22"/>
+    <line x1="138" y1="22" x2="170" y2="22"/>
+    <!-- 축전기 -->
+    <line x1="170" y1="22" x2="170" y2="50"/>
+    <line x1="160" y1="50" x2="180" y2="50"/>
+    <line x1="160" y1="59" x2="180" y2="59"/>
+    <line x1="170" y1="59" x2="170" y2="88"/>
+    <!-- 아랫변 -->
+    <line x1="40" y1="88" x2="170" y2="88"/>
+  </g>
+  <g fill="white" stroke="black" stroke-width="1.1">
+    <circle cx="62" cy="22" r="2"/>
+    <circle cx="84" cy="22" r="2"/>
+  </g>
+  <g font-family="sans-serif" font-size="8.5" fill="black">
+    <text x="25" y="50" text-anchor="end">+</text>
+    <text x="25" y="63" text-anchor="end">10 V</text>
+    <text x="73" y="37" text-anchor="middle">스위치 S</text>
+    <text x="121.5" y="10" text-anchor="middle">R = 2 kΩ</text>
+    <text x="186" y="57.5">C = 1 μF</text>
+  </g>
+</svg>

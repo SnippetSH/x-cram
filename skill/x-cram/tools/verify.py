@@ -1,0 +1,436 @@
+#!/usr/bin/env python3
+"""문제 검증: 무엇이 남았는지 추적하고, 기계로 채점할 수 있는 것은 직접 채점한다.
+
+    xcram verify status    <과목 폴더>              # 문제별 검증 상태
+    xcram verify prepare   <과목 폴더> [id ...]     # 정답을 가린 풀이용 묶음 만들기
+    xcram verify grade     <과목 폴더> [id ...]     # 가리고 푼 답을 정답과 대조
+    xcram verify recompute <과목 폴더> [id ...]     # solution_check 스크립트 실행
+    xcram verify record    <과목 폴더> <id> <방식> pass|fail [--note "..."]
+
+검증 방식 (문제 유형에 따라 필요한 것이 정해진다):
+
+  blind_solve     정답을 가린 채 다른 에이전트가 푼다. 답이 다르거나 문제에 흠이 있으면 탈락.
+                  prepare → (에이전트가 work/verify/answers/<id>.json 작성) → grade
+  source_support  정답·보기·해설의 내용이 sources에 적은 강의자료 쪽으로 뒷받침되는가. (에이전트 판정 → record)
+  rubric          서술형의 모범답안이 채점 기준을 모두 채우고, 기준마다 근거가 있는가. (에이전트 판정 → record)
+  recompute       계산 문제의 정답을 solution_check 스크립트로 다시 계산해 대조. (xcram verify recompute)
+  execute         그 밖의 유형에서 solution_check 스크립트가 성공(종료 코드 0)하는가. (같은 명령 recompute가 처리)
+  figure_check    렌더된 그림이 alt·문제 내용과 맞고 읽을 수 있는가. (에이전트 판정 → record)
+
+필요한 방식이 모두 pass면 문제의 status가 verified, 하나라도 fail이면 flagged가 된다.
+기록은 work/verify_ledger.json에 문제 내용의 해시와 함께 남는다. 내용이 바뀌면 그 문제의 기록은 무효가 된다.
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import re
+import subprocess
+import sys
+from datetime import datetime
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from typst_env import SKILL, WORKDIR, common_args, pick_font, require_typst, resolve_style, sync_templates, typst  # noqa: E402
+from validate import Course, content_hash, load_course  # noqa: E402
+
+METHODS = ("blind_solve", "source_support", "rubric", "recompute", "execute", "figure_check")
+
+DEFAULT_METHODS = {
+    "mcq": ["blind_solve", "source_support"],
+    "ox": ["blind_solve", "source_support"],
+    "short": ["blind_solve", "source_support"],
+    "calc": ["blind_solve", "source_support"],
+    "essay": ["blind_solve", "rubric", "source_support"],
+    "code": ["blind_solve", "source_support"],
+}
+
+
+# ── 상태 계산 ────────────────────────────────────────────────
+
+
+def required_methods(q: dict, profile: dict | None = None) -> list[str]:
+    """이 문제가 통과해야 하는 검증 방식. course_profile.json의 verification이 있으면 그것을 따른다."""
+    override = (profile or {}).get("verification", {}).get(q["type"])
+    methods = list(override) if override else list(DEFAULT_METHODS[q["type"]])
+    if "solution_check" in q:
+        m = "recompute" if q["type"] == "calc" else "execute"
+        if m not in methods:
+            methods.append(m)
+    if q.get("figures") and "figure_check" not in methods:
+        methods.append("figure_check")
+    return methods
+
+
+def _load(path: Path, default):
+    try:
+        return json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError):
+        return default
+
+
+def _write(path: Path, data) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(data, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+
+
+def ledger_path(course: Course) -> Path:
+    return course.path / "work" / "verify_ledger.json"
+
+
+def load_profile(course: Course) -> dict:
+    return _load(course.path / "work" / "course_profile.json", {})
+
+
+def verification_states(course: Course, hashes: dict[str, str] | None = None) -> dict[str, dict]:
+    """문제 id → {verdict, required, passed, failed, missing}. 해시가 다른 기록은 없는 것으로 친다."""
+    ledger = _load(ledger_path(course), {})
+    profile = load_profile(course)
+    out = {}
+    for qid, q in course.questions.items():
+        h = hashes[qid] if hashes else content_hash(course.path, q)
+        entry = ledger.get(qid, {})
+        results = entry.get("results", {}) if entry.get("hash") == h else {}
+        required = required_methods(q, profile)
+        passed = [m for m in required if results.get(m, {}).get("result") == "pass"]
+        failed = [m for m in results if results[m].get("result") == "fail"]
+        missing = [m for m in required if m not in results]
+        verdict = "flagged" if failed else "verified" if not missing else "pending"
+        out[qid] = {
+            "verdict": verdict, "required": required, "passed": passed, "failed": failed, "missing": missing,
+            "hash": h, "results": results,
+        }
+    return out
+
+
+def _record(course: Course, qid: str, method: str, result: str, note: str = "", extra: dict | None = None) -> None:
+    ledger = _load(ledger_path(course), {})
+    h = content_hash(course.path, course.questions[qid])
+    entry = ledger.get(qid, {})
+    if entry.get("hash") != h:  # 내용이 바뀌었으면 예전 기록을 버린다
+        entry = {"hash": h, "results": {}}
+    entry["results"][method] = {
+        "result": result,
+        "note": note,
+        "at": datetime.now().astimezone().isoformat(timespec="seconds"),
+        **(extra or {}),
+    }
+    ledger[qid] = entry
+    _write(ledger_path(course), ledger)
+
+
+def settle(course: Course, ids: list[str] | None = None) -> None:
+    """검증 결과를 문제 JSON의 status / flag_reason에 반영한다."""
+    states = verification_states(course)
+    ledger = _load(ledger_path(course), {})
+    for qid in ids or sorted(course.questions):
+        st = states[qid]
+        q = course.questions[qid]
+        new_status = {"verified": "verified", "flagged": "flagged", "pending": "draft"}[st["verdict"]]
+        reason = "; ".join(f"{m}: {st['results'][m].get('note') or '탈락'}" for m in st["failed"])
+        changed = q["status"] != new_status or q.get("flag_reason", "") != reason
+        if changed:
+            q["status"] = new_status
+            if reason:
+                q["flag_reason"] = reason
+            else:
+                q.pop("flag_reason", None)
+            _write(course.path / "questions" / f"{qid}.json", q)
+        if qid in ledger and ledger[qid].get("hash") == st["hash"]:
+            ledger[qid]["verdict"] = st["verdict"]
+    _write(ledger_path(course), ledger)
+
+
+def _targets(course: Course, ids: list[str]) -> list[str]:
+    unknown = [i for i in ids if i not in course.questions]
+    if unknown:
+        sys.exit(f"오류  없는 문제 id: {', '.join(unknown)}")
+    return ids or sorted(course.questions)
+
+
+# ── status ──────────────────────────────────────────────────
+
+
+def cmd_status(course: Course, opts) -> int:
+    states = verification_states(course)
+    mark = {"verified": "통과", "flagged": "탈락", "pending": "대기"}
+    counts = {"verified": 0, "flagged": 0, "pending": 0}
+    for qid in sorted(course.questions):
+        st = states[qid]
+        counts[st["verdict"]] += 1
+        line = f"{qid}  {course.questions[qid]['type']:<5}  {mark[st['verdict']]}"
+        if st["missing"]:
+            line += f"  남은 검증: {', '.join(st['missing'])}"
+        for m in st["failed"]:
+            line += f"\n        {m} 탈락: {st['results'][m].get('note', '')}"
+        print(line)
+    print(f"\n통과 {counts['verified']} · 탈락 {counts['flagged']} · 대기 {counts['pending']}")
+    return 0
+
+
+# ── prepare: 정답을 가린 묶음 ───────────────────────────────
+
+ANSWER_FORMAT = {
+    "mcq": '보기 번호(1부터). 예: 3  /  복수 정답이면 [2, 4]',
+    "ox": "JSON 불리언. 문장이 참이면 true, 거짓이면 false (따옴표 없이)",
+    "short": "짧은 문자열",
+    "calc": '숫자. 단위는 "unit"에 따로 적는다',
+    "essay": "서술한 답 전체 (문자열)",
+    "code": "서술한 답 또는 코드 전체 (문자열)",
+}
+
+
+def cmd_prepare(course: Course, opts) -> int:
+    states = verification_states(course)
+    blind_dir = course.path / "work" / "verify" / "blind"
+    answers_dir = course.path / "work" / "verify" / "answers"
+    blind_dir.mkdir(parents=True, exist_ok=True)
+    answers_dir.mkdir(parents=True, exist_ok=True)
+
+    def answered(qid: str) -> bool:
+        """지금 내용에 대해 이미 푼 답이 있는가 (채점이나 판정만 남은 문제)."""
+        packet = _load(blind_dir / f"{qid}.json", {})
+        return (answers_dir / f"{qid}.json").is_file() and packet.get("hash") == states[qid]["hash"]
+
+    if opts.ids:  # id를 지정하면 무조건 다시 낸다
+        ids, waiting = _targets(course, opts.ids), []
+    else:
+        pending = [q for q in sorted(course.questions) if "blind_solve" in states[q]["missing"]]
+        waiting = [q for q in pending if answered(q)]
+        ids = [q for q in pending if q not in waiting]
+    if waiting:
+        print(f"이미 푼 답이 있어 그대로 둔 문제 {len(waiting)}개: {', '.join(waiting)}  (xcram verify grade 로 채점한다)")
+    if not ids:
+        print("새로 가리고 풀 문제가 없다.")
+        return 0
+
+    require_typst()
+    style = resolve_style(course.workbook)
+    font = pick_font(course.workbook, style, course.path)
+    lang = course.workbook.get("lang", "ko")
+    base = common_args(course.path, font, lang, style)
+    templates = sync_templates(course.path)
+    for qid in ids:
+        q = course.questions[qid]
+        packet = {
+            "id": qid,
+            "hash": states[qid]["hash"],
+            "type": q["type"],
+            "points": q["points"],
+            "stem": q["stem"],
+            "image": f"work/verify/blind/{qid}.png",
+            "answer_format": ANSWER_FORMAT[q["type"]],
+        }
+        if "choices" in q:
+            packet["choices"] = q["choices"]
+        stem_figs = [f["alt"] for f in q.get("figures", []) if f["where"] == "stem"]
+        if stem_figs:
+            packet["figures"] = stem_figs
+        _write(blind_dir / f"{qid}.json", packet)
+        (answers_dir / f"{qid}.json").unlink(missing_ok=True)
+        r = typst(
+            course.path, "compile", *base, "--input", f"qid={qid}", "--input", "part=question", "--ppi", "160",
+            "--diagnostic-format", "short", str(templates / "single.typ"), str(blind_dir / f"{qid}.png"),
+        )
+        if r.returncode != 0:
+            print(f"오류  {qid}: 문제 이미지를 만들지 못했다\n{r.stderr.strip()}")
+            return 1
+
+    print(f"가리고 풀 문제 {len(ids)}개: {', '.join(ids)}")
+    print(f"  과목 폴더: {course.path}")
+    print("  문제: work/verify/blind/<id>.json, <id>.png  (정답·해설·출처 없음)")
+    print("  답을 쓸 곳: work/verify/answers/<id>.json")
+    print('  답 형식: {"answer": ..., "unit": "", "confidence": 0.0~1.0, "issues": [], "reasoning": "..."}')
+    print("  issues에는 답에 영향을 주는 흠만 적는다: 정답이 둘 이상, 정답 없음, 조건 부족, 답이 갈리는 모호한 표현,")
+    print("    그림과 글이 어긋남, 강의자료 밖 지식이 필요함. 답에 영향이 없는 의견은 reasoning에 적는다.")
+    print("    issues가 하나라도 있으면 답이 맞아도 그 문제는 탈락한다.")
+    print("  그림이 잘렸거나 겹쳐 보이면 이미지를 확대해서 확인한 뒤에만 흠으로 적는다 (축소된 화면에서는 잘려 보일 수 있다).")
+    print("  푸는 에이전트는 questions/ 폴더와 이 대화의 문제 작성 과정을 보면 안 된다.")
+    return 0
+
+
+# ── grade: 가리고 푼 답 채점 ─────────────────────────────────
+
+
+def _norm(text) -> str:
+    return re.sub(r"[\s$\"'`.,()\[\]{}_*\\]+", "", str(text)).lower()
+
+
+def _as_set(value) -> set:
+    return set(value) if isinstance(value, list) else {value}
+
+
+def _num_close(got, want: float, tol: float) -> bool:
+    try:
+        got = float(got)
+    except (TypeError, ValueError):
+        return False
+    # 허용 상대 오차, 또는 정답 표기의 마지막 자리 반올림 차이
+    digits = len(str(want).split(".")[1]) if "." in str(want) else 0
+    return abs(got - want) <= max(abs(want) * tol, 0.5 * 10 ** (-digits) + 1e-12)
+
+
+def cmd_grade(course: Course, opts) -> int:
+    answers_dir = course.path / "work" / "verify" / "answers"
+    judge_dir = course.path / "work" / "verify" / "judge"
+    states = verification_states(course)
+    graded, need_judge, no_answer = [], [], []
+    for qid in _targets(course, opts.ids):
+        if not opts.ids and "blind_solve" not in states[qid]["missing"]:
+            continue
+        ans = _load(answers_dir / f"{qid}.json", None)
+        if ans is None:
+            no_answer.append(qid)
+            continue
+        q = course.questions[qid]
+        key = q["answer"]
+        got = ans.get("answer")
+        issues = [str(i) for i in ans.get("issues", []) if str(i).strip()]
+        extra = {"solver_answer": got, "confidence": ans.get("confidence")}
+
+        match: bool | None
+        if q["type"] == "mcq":
+            match = _as_set(got) == _as_set(key["choice"])
+        elif q["type"] == "ox":
+            match = isinstance(got, bool) and got == key["ox"]
+        elif q["type"] == "calc":
+            match = _num_close(got, key["value"], key.get("tolerance", 0.01))
+        elif q["type"] == "short":
+            accepted = {_norm(key["text"])} | {_norm(a) for a in key.get("accept", [])}
+            match = True if _norm(got) in accepted else None  # 표기가 다르면 사람이 본다
+        else:
+            match = None
+
+        if issues:
+            _record(course, qid, "blind_solve", "fail", "푼 쪽이 문제의 흠을 지적: " + " / ".join(issues), extra)
+            graded.append((qid, "탈락(흠 지적)"))
+        elif match is True:
+            _record(course, qid, "blind_solve", "pass", "가리고 푼 답이 정답과 같다", extra)
+            graded.append((qid, "통과"))
+        elif match is False:
+            _record(course, qid, "blind_solve", "fail", f"가리고 푼 답 {got!r} ≠ 정답 {_key_text(q)}", extra)
+            graded.append((qid, "탈락(답 불일치)"))
+        else:
+            _write(judge_dir / f"{qid}.json", {
+                "id": qid, "type": q["type"], "stem": q["stem"], "key": key, "rubric": q.get("rubric"),
+                "solver_answer": got, "solver_reasoning": ans.get("reasoning", ""),
+            })
+            need_judge.append(qid)
+
+    settle(course, [g[0] for g in graded])
+    for qid, verdict in graded:
+        print(f"{qid}  {verdict}")
+    if need_judge:
+        print(f"\n판정 필요 {len(need_judge)}개: {', '.join(need_judge)}")
+        print("  work/verify/judge/<id>.json 에 정답과 푼 답이 나란히 있다.")
+        print("  뜻이 같은지(서술형은 채점 기준을 채웠는지) 보고 기록한다:")
+        print("  xcram verify record <과목 폴더> <id> blind_solve pass|fail --note \"...\"")
+    if no_answer:
+        print(f"\n답이 아직 없는 문제 {len(no_answer)}개: {', '.join(no_answer)}")
+    return 0
+
+
+def _key_text(q: dict) -> str:
+    a = q["answer"]
+    if q["type"] == "mcq":
+        return str(a["choice"])
+    if q["type"] == "ox":
+        return "true" if a["ox"] else "false"
+    if q["type"] == "calc":
+        return f"{a['value']} {a.get('unit', '')}".strip()
+    return a.get("text") or a.get("model", "")
+
+
+# ── recompute: 확인 스크립트 ────────────────────────────────
+
+
+def cmd_recompute(course: Course, opts) -> int:
+    done = []
+    for qid in _targets(course, opts.ids):
+        q = course.questions[qid]
+        if "solution_check" not in q:
+            continue
+        method = "recompute" if q["type"] == "calc" else "execute"
+        script = course.path / q["solution_check"]
+        env = {
+            **os.environ,
+            "XCRAM_PARAMS": json.dumps(q.get("params", {})),
+            "XCRAM_ANSWER": json.dumps(q["answer"], ensure_ascii=False),
+            "PYTHONPATH": str(SKILL / "tools") + os.pathsep + os.environ.get("PYTHONPATH", ""),
+        }
+        try:
+            r = subprocess.run([sys.executable, str(script)], cwd=course.path, env=env, capture_output=True, text=True, timeout=120)
+        except subprocess.TimeoutExpired:
+            _record(course, qid, method, "fail", "확인 스크립트가 120초 안에 끝나지 않았다")
+            done.append((qid, "탈락(시간 초과)"))
+            continue
+        if r.returncode != 0:
+            tail = " | ".join(r.stderr.strip().splitlines()[-3:])
+            _record(course, qid, method, "fail", f"확인 스크립트 실패: {tail}")
+            done.append((qid, "탈락(스크립트 실패)"))
+            continue
+        if method == "execute":
+            _record(course, qid, method, "pass", "확인 스크립트 성공")
+            done.append((qid, "통과"))
+            continue
+        lines = [ln for ln in r.stdout.strip().splitlines() if ln.strip()]
+        want = q["answer"]["value"]
+        got = lines[-1].strip() if lines else ""
+        if _num_close(got, want, q["answer"].get("tolerance", 0.01)):
+            _record(course, qid, method, "pass", f"다시 계산한 값 {got} ≈ 정답 {want}", {"computed": got})
+            done.append((qid, f"통과 ({got})"))
+        else:
+            _record(course, qid, method, "fail", f"다시 계산한 값 {got!r} ≠ 정답 {want}", {"computed": got})
+            done.append((qid, f"탈락 (계산 {got!r}, 정답 {want})"))
+    settle(course, [d[0] for d in done])
+    for qid, verdict in done:
+        print(f"{qid}  {verdict}")
+    if not done:
+        print("solution_check가 있는 문제가 없다.")
+    return 0
+
+
+# ── record: 에이전트 판정 기록 ───────────────────────────────
+
+
+def cmd_record(course: Course, opts) -> int:
+    if opts.id not in course.questions:
+        sys.exit(f"오류  없는 문제 id: {opts.id}")
+    if opts.result == "fail" and not opts.note:
+        sys.exit("오류  fail에는 --note로 이유를 적는다 (문제의 flag_reason이 된다)")
+    _record(course, opts.id, opts.method, opts.result, opts.note)
+    settle(course, [opts.id])
+    st = verification_states(course)[opts.id]
+    left = f" · 남은 검증: {', '.join(st['missing'])}" if st["missing"] else ""
+    print(f"{opts.id}  {opts.method} {opts.result} → {st['verdict']}{left}")
+    return 0
+
+
+def main() -> int:
+    ap = argparse.ArgumentParser(description="문제 검증", epilog=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    sub = ap.add_subparsers(dest="cmd", required=True)
+    for name in ("status", "prepare", "grade", "recompute"):
+        p = sub.add_parser(name)
+        p.add_argument("course", type=Path)
+        p.add_argument("ids", nargs="*")
+    p = sub.add_parser("record")
+    p.add_argument("course", type=Path)
+    p.add_argument("id")
+    p.add_argument("method", choices=METHODS)
+    p.add_argument("result", choices=("pass", "fail"))
+    p.add_argument("--note", default="")
+    opts = ap.parse_args()
+
+    course = load_course(opts.course.resolve())
+    if course.errors:
+        for e in course.errors:
+            print(f"오류  {e}")
+        return 1
+    settle(course)  # 내용이 바뀐 문제의 낡은 verified 표시를 먼저 걷어낸다
+    return {"status": cmd_status, "prepare": cmd_prepare, "grade": cmd_grade, "recompute": cmd_recompute, "record": cmd_record}[opts.cmd](course, opts)
+
+
+if __name__ == "__main__":
+    sys.exit(main())

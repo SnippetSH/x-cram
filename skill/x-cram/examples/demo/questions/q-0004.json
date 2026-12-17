@@ -1,0 +1,43 @@
+{
+  "id": "q-0004",
+  "topic": "rc-transient",
+  "angle": "시정수의 정의와 충전 과정에서의 의미 서술",
+  "round": 1,
+  "type": "essay",
+  "difficulty": 2,
+  "points": 6,
+  "stem": "직렬 RC 회로의 시정수 $tau$를 정의하고, 축전기 충전 과정에서 시정수가 갖는 의미를 서술하시오.",
+  "answer": {
+    "model": "시정수는 $tau = R C$로 정의하며 단위는 초이다. 충전을 시작하고 $t = tau$가 지나면 축전기 전압은 최종값의 $1 - e^(-1) approx 63.2%$에 도달한다. $tau$가 클수록 충전이 느리고, 보통 $5 tau$가 지나면 최종값의 99% 이상에 도달하므로 정상상태로 본다."
+  },
+  "rubric": [
+    {
+      "points": 2,
+      "criterion": "$tau = R C$로 정의한다."
+    },
+    {
+      "points": 2,
+      "criterion": "$t = tau$에서 최종값의 약 63.2%에 도달함을 쓴다."
+    },
+    {
+      "points": 2,
+      "criterion": "$tau$가 응답 속도를 정하며 약 $5 tau$ 뒤에 정상상태로 봄을 쓴다."
+    }
+  ],
+  "explanation": "$V_C (t) = V (1 - e^(-t slash tau))$에 $t = tau$와 $t = 5 tau$를 넣으면 각각 $0.632 V$, $0.993 V$가 나온다.",
+  "sources": [
+    {
+      "file": "lec05.pdf",
+      "page": 20
+    },
+    {
+      "file": "lec05.pdf",
+      "page": 23
+    }
+  ],
+  "origin": {
+    "kind": "new"
+  },
+  "status": "draft",
+  "rev": 1
+}
