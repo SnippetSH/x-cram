@@ -17,7 +17,8 @@
 
 - 토픽별 문항 수는 `weight`에 비례. A/B/C 배분은 단서 수준을 따른다.
 - 문항 수가 토픽 수보다 적으면 `weight`가 높은 토픽부터 하나씩 배정한다. 문제가 없는 토픽이 생기는 것은 괜찮다 (요약집이 덮는다).
-- 유형 분포는 `style_profile.json`의 `types`를 따른다.
+- 유형 분포는 `style_profile.json`의 `types`를 따른다. 사용자가 비율을 말했으면 그것이 먼저이니 `types`부터 고친다 ([analyze.md](analyze.md)의 "유형 비율". 새 회차에서 말했으면 [rounds.md](rounds.md)).
+  `slots`를 다 채우면 유형별 개수를 세어 비율과 맞는지 본다 (20문제에 60 : 40이면 12 : 8).
 - `origin` 정하기:
   - `variant`: 원문 문항(`fidelity: full`)의 조건·수치·방향을 바꾼다. 원문을 그대로 베끼지 않는다.
   - `reconstructed`: 한 줄 단서(`recalled`)를 온전한 문제로 되살린다. 빠진 지문·코드·수치는 강의자료에서 채운다.

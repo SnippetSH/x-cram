@@ -67,6 +67,7 @@ uv run --project "${CLAUDE_SKILL_DIR}" "${CLAUDE_SKILL_DIR}/tools/xcram.py" <명
 | 문제지 스타일 | **사용자가 말하지 않았으면 묻는다** (아래 세 가지) | `workbook.json`의 `style` |
 | 언어 | 말하지 않았으면 한국어(`ko`). 묻지 않는다 | `workbook.json`의 `lang`, `course_profile.json`의 `output_lang` |
 | 문항 수 | 말하지 않았으면: 시험 단서에 문항 수가 있으면 그 1.5~2배, 없으면 20 | `work/blueprint.json` |
+| 유형 비율 | **사용자가 말했으면 그대로** (족보보다 먼저다). 말하지 않았으면 시험 단서의 비율, 유형을 알 단서가 없으면 객관식 60 : 서술·단답 등 직접 쓰는 문제 40. 묻지 않는다. 자세한 것은 [references/analyze.md](references/analyze.md)의 "유형 비율" | `work/style_profile.json`의 `types` |
 
 스타일 세 가지 (`xcram styles`):
 
@@ -151,6 +152,6 @@ xcram build <과목 폴더>     # 빌드 완료 줄에 쓰인 글꼴이 찍힌�
 - 과목을 어떻게 파악했는지: 성격, 시험 단서 수준(`papers` / `recalled` / `hints` / `none`), 범위
 - 가중치가 높은 토픽 몇 개와 그 근거
 - 검증에서 탈락해 고쳤거나 뺀 문제
-- 기본값으로 정한 것(언어, 문항 수)과 확신이 낮은 것 (족보 정답을 추정한 문항, 슬라이드에 직접 없고 추론에 기댄 문제)
+- 기본값으로 정한 것(언어, 문항 수, 유형 비율)과 확신이 낮은 것 (족보 정답을 추정한 문항, 슬라이드에 직접 없고 추론에 기댄 문제)
 - 스타일은 `workbook.json`의 `style`만 바꿔 다시 빌드하면 된다는 것
 - 다시 부르면 겹치지 않는 새 회차가 만들어지고, 있는 문제를 섞어 뽑을 수도 있다는 것
