@@ -31,7 +31,8 @@ xcram verify prepare <과목 폴더>
 
 `work/verify/blind/<id>.json`·`.png`에 정답·해설·출처를 뺀 문제가 생긴다.
 
-**문제를 만든 맥락과 분리된 에이전트**에게 풀게 한다 (서브에이전트 또는 새 세션). 지시할 것:
+**문제를 만든 맥락과 분리된 에이전트**에게 풀게 한다 (서브에이전트 또는 새 세션).
+(Antigravity 등 읽기 전용/쓰기 가능 서브에이전트가 구분된 환경에서는 `work/verify/answers/<id>.json`을 직접 써야 하므로 `self` 등 쓰기 도구가 있는 서브에이전트를 사용한다.) 지시할 것:
 
 - `work/verify/blind/`의 문제와 이미지, `work/summary/`, `work/extracted/lectures/`만 본다.
   `questions/`, `work/verify/judge/`, `work/blueprint.json`은 보지 않는다.

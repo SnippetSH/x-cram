@@ -1,7 +1,7 @@
 # x-cram
 
 강의자료와 시험 자료(족보, 수강 후기)를 넣으면 시험 대비용 **요약집**과 **예상 문제집**을 PDF로 만드는 에이전트 스킬.
-Claude Code와 Codex등 에이전트 기반 AI로 사용 가능.
+Claude Code, Antigravity, Codex 등 에이전트 기반 AI로 사용 가능.
 
 ## 기능
 
@@ -80,7 +80,7 @@ Claude Code와 Codex등 에이전트 기반 AI로 사용 가능.
 python3 install.py
 ```
 
-다. 설치 스크립트를 실행하면 스킬 폴더가 `~/.claude/skills/x-cram`(Claude Code)과 `~/.agents/skills/x-cram`(Codex)에 복사된다.
+다. 설치 스크립트를 실행하면 스킬 폴더가 `~/.claude/skills/x-cram`(Claude Code)과 `~/.agents/skills/x-cram`(Antigravity·Codex)에 복사된다.
 필요한 도구와 글꼴이 모두 그 폴더 안에 들어 있으므로, 설치가 끝나면 저장소는 지워도 된다.
 
 라. 그 밖의 명령
@@ -90,5 +90,5 @@ python3 install.py
 | 특정 프로젝트에만 설치 | `python3 install.py --project <폴더>` |
 | 삭제 | `python3 install.py --uninstall` |
 
-마. 설치가 끝나면 Claude Code에서는 `/x-cram`으로 실행한다.
-Codex에서는 "x-cram 스킬을 써서 `<dir>` 폴더의 자료로 문제집 만들어줘"처럼 요청한다.
+마. 설치가 끝나면 Claude Code와 Antigravity에서는 `/x-cram`으로 실행한다.
+Codex에서는 `$x-cram`으로 명시 호출하거나, "x-cram 스킬을 써서 `<dir>` 폴더의 자료로 문제집 만들어줘"처럼 요청한다.

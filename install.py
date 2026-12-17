@@ -10,6 +10,7 @@
 설치되는 것은 skill/x-cram 폴더 하나다. 도구·템플릿·스키마가 모두 그 안에 있다.
 
   Claude Code   ~/.claude/skills/x-cram    →  /x-cram 으로 부른다
+  Antigravity   ~/.agents/skills/x-cram    →  /x-cram 으로 부른다
   Codex         ~/.agents/skills/x-cram
 
 필요한 프로그램: uv (https://docs.astral.sh/uv/), typst (https://typst.app)
@@ -73,7 +74,7 @@ def main() -> int:
             print(f"\n아직 없는 프로그램: {', '.join(missing)}")
             print("  uv     https://docs.astral.sh/uv/getting-started/installation/")
             print("  typst  macOS: brew install typst · Windows: winget install --id Typst.Typst · 그 밖: https://github.com/typst/typst/releases")
-        print("\nClaude Code에서 /x-cram 으로 부른다. (열려 있던 세션은 새로 시작해야 스킬이 보인다)")
+        print("\nClaude Code·Antigravity에서 /x-cram 으로 부른다. (열려 있던 세션은 새로 시작해야 스킬이 보인다)")
     return 0
 
 
