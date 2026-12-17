@@ -162,6 +162,71 @@ def _question_text(q: dict) -> str:
     return q["stem"] + " " + " ".join(q.get("choices", []))
 
 
+# 언어가 다르면 글자 묶음이 겹치지 않아 같은 문제도 유사도가 0에 가깝다.
+# 그런 쌍은 언어와 상관없는 단서(수치, 코드, 출처 쪽)로 후보만 추리고, 같은 문제인지는 에이전트가 읽고 정한다.
+
+SIGNAL = 0.5  # 수치가 이만큼 겹치면 단서로 본다
+SAME_CODE = 0.8
+
+
+def _lang(text: str) -> str | None:
+    """글의 언어. 수식과 코드를 빼고 한글이 20% 이상이면 ko (용어만 영어인 한국어 발문이 많다). 글자가 없으면 None."""
+    text = re.sub(r"```.*?```|`[^`]*`|\$[^$]*\$", " ", text, flags=re.S)
+    hangul, latin = len(re.findall(r"[가-힣]", text)), len(re.findall(r"[A-Za-z]", text))
+    if not hangul + latin:
+        return None
+    return "ko" if hangul / (hangul + latin) >= 0.2 else "en"
+
+
+def _differ(a: str | None, b: str | None) -> bool:
+    return a is not None and b is not None and a != b
+
+
+def _numbers(text: str) -> set[float]:
+    """글에 나온 수 (코드 블록 제외). R0, C_1처럼 이름에 붙은 숫자는 뺀다."""
+    text = re.sub(r"```.*?```", " ", text, flags=re.S)
+    found = re.findall(r"(?<![\w.])(0[xX][0-9a-fA-F]+|\d+(?:\.\d+)?)", text)
+    return {float(int(n, 16)) if n[:2] in ("0x", "0X") else float(n) for n in found}
+
+
+def _param_values(value) -> set[float]:
+    """params에 든 수. 키 이름은 문제마다 다를 수 있어 값만 본다."""
+    if isinstance(value, dict):
+        return set().union(*map(_param_values, value.values()))
+    if isinstance(value, list):
+        return set().union(*map(_param_values, value))
+    if isinstance(value, str):
+        return _numbers(value)
+    return {float(value)} if isinstance(value, (int, float)) and not isinstance(value, bool) else set()
+
+
+def _pages(q: dict) -> set[tuple[str, int]]:
+    return {(s["file"], s["page"]) for s in q["sources"]}
+
+
+def _signals(numbers: float, code: float, params: float = 0.0, pages: set = frozenset()) -> tuple[float, list[str]]:
+    """언어와 상관없는 단서를 (정렬용 점수, 보여줄 말)로 모은다."""
+    score, notes = 0.0, []
+    if code >= SAME_CODE:
+        score += 2 * code
+        notes.append("코드가 같다 → 같은 것을 묻는지 확인")
+    if params >= SIGNAL:
+        score += 2 * params
+        notes.append(f"params 값 {params:.2f}")
+    if numbers >= SIGNAL:
+        score += numbers
+        notes.append(f"발문의 수 {numbers:.2f}")
+    if pages:
+        score += 0.5
+        notes.append("같은 출처 쪽 " + ", ".join(f"{f} p.{p}" for f, p in sorted(pages)))
+    return score, notes
+
+
+def _card(qid: str, q: dict, lang: str | None) -> str:
+    angle = q.get("angle") or "(각도 미기록)"
+    return f"      {qid} [{q.get('round', 1)}회 {lang} {q['type']}] {angle} | {_excerpt(q, 110)}"
+
+
 def cmd_similar(argv: list[str]) -> int:
     ap = argparse.ArgumentParser(prog="xcram similar", description="비슷한 문제 찾기")
     ap.add_argument("course", type=Path)
@@ -178,12 +243,17 @@ def cmd_similar(argv: list[str]) -> int:
     for qid, q in course.questions.items():
         prose, code = _split(_question_text(q))
         feats[qid] = (_grams(prose), _grams(code))
+    langs = {qid: _lang(q["stem"]) for qid, q in course.questions.items()}
     evidence = {}
-    for item in (course.evidence or {}).get("items", []):
+    items = {item["id"]: item for item in (course.evidence or {}).get("items", [])}
+    for eid, item in items.items():
         prose, code = _split(item["text"])
-        evidence[item["id"]] = (_grams(prose), _grams(code))
+        evidence[eid] = (_grams(prose), _grams(code))
+    item_langs = {eid: _lang(item["text"]) for eid, item in items.items()}
 
     rows = []
+    cross, cross_bare = [], []  # 언어가 다른 같은 토픽의 쌍: 겹치는 단서가 있는 것, 없는 것
+    cross_items, unseen_items = [], set()  # 언어가 다른 시험 단서: 문제의 바탕이 된 것, 그 밖의 것
     seen = set()
     for a in targets:
         for b in sorted(course.questions):
@@ -197,7 +267,20 @@ def cmd_similar(argv: list[str]) -> int:
                 "variant_of" in qa and qa.get("variant_of") == qb.get("variant_of")
             )
             both_code = bool(feats[a][1]) and bool(feats[b][1])
-            if both_code and prose >= opts.threshold and code < 0.6:
+            differ = _differ(langs[a], langs[b])
+            if differ and prose < opts.threshold and qa["topic"] == qb["topic"]:
+                score, notes = _signals(
+                    _jaccard(_numbers(_question_text(qa)), _numbers(_question_text(qb))), code,
+                    _jaccard(_param_values(qa.get("params", {})), _param_values(qb.get("params", {}))),
+                    _pages(qa) & _pages(qb),
+                )
+                if related:
+                    notes.append("수치 변형으로 표시됨")
+                if notes:
+                    cross.append((score, a, b, notes))
+                else:
+                    cross_bare.append(f"{a} ↔ {b}")
+            elif both_code and prose >= opts.threshold and code < 0.6:
                 # 발문 문장은 판에 박은 꼴이고("다음 코드를 실행한 뒤 …") 실린 코드가 다르다
                 rows.append((code * 0.5, f"{a} ↔ {b}", prose, code, "발문은 비슷하지만 코드가 다르다 (괜찮다)"))
             elif prose >= opts.threshold:
@@ -205,20 +288,51 @@ def cmd_similar(argv: list[str]) -> int:
                     "사실상 같은 문제" if prose >= 0.75 else "비슷함. 묻는 것이 다른지 확인"
                 )
                 rows.append((prose, f"{a} ↔ {b}", prose, code, note))
-            elif code >= 0.8 and both_code:
+            elif code >= SAME_CODE and differ:
+                rows.append((code, f"{a} ↔ {b}", prose, code, "언어가 다르고 코드가 같다. 같은 것을 묻는지 확인"))
+            elif code >= SAME_CODE and both_code:
                 rows.append((code * 0.5, f"{a} ↔ {b}", prose, code, "같은 코드를 싣고 다른 것을 묻는다 (괜찮다)"))
         for eid, (ep, ec) in evidence.items():
             prose = _jaccard(feats[a][0], ep)
             if prose >= opts.threshold:
                 note = "시험 단서와 거의 같다. 변형이 충분한지 확인" if prose >= 0.75 else "시험 단서와 비슷함"
                 rows.append((prose, f"{a} ↔ {eid}", prose, _jaccard(feats[a][1], ec), note))
+            elif _differ(langs[a], item_langs[eid]):
+                qa, item = course.questions[a], items[eid]
+                if eid not in qa["origin"].get("modeled_on", []):
+                    unseen_items.add(eid)
+                    continue
+                item_text = item["text"] + " " + " ".join(item.get("choices", []))
+                score, notes = _signals(_jaccard(_numbers(_question_text(qa)), _numbers(item_text)), _jaccard(feats[a][1], ec))
+                cross_items.append((score, a, eid, notes))
 
-    if not rows:
-        print(f"비슷한 쌍이 없다 (기준 {opts.threshold}).")
-        return 0
-    for _, pair, prose, code, note in sorted(rows, reverse=True):
-        print(f"{pair:<28} 글 {prose:.2f} · 코드 {code:.2f}  {note}")
-    print("\n글·코드의 유사도는 글자 3개 묶음이 겹치는 비율이다 (0~1). 참고용이므로 표시된 쌍은 직접 읽고 판단한다.")
+    if rows:
+        for _, pair, prose, code, note in sorted(rows, reverse=True):
+            print(f"{pair:<28} 글 {prose:.2f} · 코드 {code:.2f}  {note}")
+        print("\n글·코드의 유사도는 글자 3개 묶음이 겹치는 비율이다 (0~1). 참고용이므로 표시된 쌍은 직접 읽고 판단한다.")
+    else:
+        print(f"글이 비슷한 쌍이 없다 (기준 {opts.threshold}).")
+
+    if cross or cross_bare:
+        print("\n── 언어가 달라 글로 비교하지 못한 문제 (같은 토픽) ──")
+        print("같은 것을 묻는지 직접 읽고 판단한다. 단서가 많이 겹치는 쌍이 위에 있다.")
+        for _, a, b, notes in sorted(cross, key=lambda r: (-r[0], r[1], r[2])):
+            print(f"\n{a} ↔ {b}  {' · '.join(notes)}")
+            print(_card(a, course.questions[a], langs[a]))
+            print(_card(b, course.questions[b], langs[b]))
+        if cross_bare:
+            print(f"\n겹치는 단서가 없는 쌍 {len(cross_bare)}개 (xcram pool의 각도로 훑어본다): {', '.join(cross_bare)}")
+    if cross_items:
+        print("\n── 언어가 달라 글로 비교하지 못한 시험 단서 (문제의 modeled_on) ──")
+        print("번역만 한 문제가 아닌지, 조건·수치·방향이 충분히 바뀌었는지 직접 읽고 판단한다.")
+        for _, a, eid, notes in sorted(cross_items, key=lambda r: (-r[0], r[1], r[2])):
+            print(f"\n{a} ↔ {eid}" + (f"  {' · '.join(notes)}" if notes else ""))
+            print(_card(a, course.questions[a], langs[a]))
+            text = " ".join(_plain(items[eid]["text"]).split())
+            print(f"      {eid} [{item_langs[eid]}] {text[:160]}{'…' if len(text) > 160 else ''}")
+    unseen_items -= {eid for _, _, eid, _ in cross_items}
+    if unseen_items:
+        print(f"\n어느 문제의 modeled_on에도 없는 시험 단서 {len(unseen_items)}개는 언어가 다른 문제와 비교하지 못했다: {', '.join(sorted(unseen_items))}")
     return 0
 
 

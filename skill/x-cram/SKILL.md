@@ -36,7 +36,7 @@ uv run --project "${CLAUDE_SKILL_DIR}" "${CLAUDE_SKILL_DIR}/tools/xcram.py" <명
 | `xcram build <과목 폴더> [--style S] [--all-styles] [--summary] [--set 이름]` | 문제편·해설편·요약집 PDF |
 | `xcram verify status\|prepare\|grade\|recompute\|record <과목 폴더> …` | 검증 |
 | `xcram pool <과목 폴더>` | 이미 낸 문제를 토픽·각도별로 보기, 다음 회차와 다음 문제 id |
-| `xcram similar <과목 폴더> [id]` | 서로 비슷한 문제, 시험 단서와 비슷한 문제 찾기 |
+| `xcram similar <과목 폴더> [id]` | 서로 비슷한 문제, 시험 단서와 비슷한 문제 찾기. 언어가 다른 쌍은 읽고 판단할 후보로 보여준다 |
 | `xcram draw <과목 폴더> --count N` | 풀에서 뽑아 새 세트 만들기 |
 | `xcram styles` | 고를 수 있는 문제지 스타일 |
 | `xcram fonts [과목 폴더]` | 글꼴 확인: 폴더에 든 글꼴 이름, 스타일별로 실제 쓰일 글꼴 |
