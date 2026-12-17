@@ -91,6 +91,7 @@ uv run --no-project python install.py
 
 | 용도 | 명령 |
 |---|---|
+| 특정 에이전트용으로만 설치 | `uv run --no-project python install.py --target claude` (또는 `codex`, `antigravity`) |
 | 특정 프로젝트에만 설치 | `uv run --no-project python install.py --project <폴더>` |
 | 삭제 | `uv run --no-project python install.py --uninstall` |
 
