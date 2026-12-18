@@ -13,6 +13,7 @@ Works with agent-based AI tools such as Claude Code, Antigravity, and Codex.
 - **Verification:** a problem has to pass **verification** before it is marked "verified" in the book.
 - **Three layouts:** two-column workbook, mock exam, or plain single column.
 - **More practice sets:** run it again to get a **new set** that avoids repeating earlier problems, or shuffle existing problems into a different set.
+- **Pick a range:** typeset a book from only the problems in a range you choose, such as "weeks 5–8", out of everything you've built up.
 - **Output:** `workbook.pdf` (problems), `solutions.pdf` (answers and explanations), and `summary.pdf` (study summary).
 
 The book is written in the language of your request: ask in English and you get an English book, ask in Korean and you get a Korean one. To choose explicitly, say so: "make the practice book in Korean."

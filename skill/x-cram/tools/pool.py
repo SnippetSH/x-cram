@@ -4,6 +4,7 @@
     xcram pool <과목 폴더>                       # 토픽별로 이미 낸 문제와 각도, 세트 목록, 다음 회차·id
     xcram similar <과목 폴더> [id ...]           # 서로 비슷한 문제, 시험 단서와 비슷한 문제 찾기
     xcram draw <과목 폴더> --count 20 [--seed 7] # 검증된 문제에서 토픽 가중치대로 뽑아 sets/<이름>.json 을 만든다
+    xcram draw <과목 폴더> --lectures "lec0[5-8]*"  # 범위 안의 문제만 (--count 없으면 범위 안 전부)
 
 세트는 문제집 구성 하나다. 기본 세트는 workbook.json, 나머지는 sets/<이름>.json.
 `xcram build <과목 폴더> --set <이름>` 으로 build/<이름>/ 에 뽑는다.
@@ -12,6 +13,7 @@
 from __future__ import annotations
 
 import argparse
+import fnmatch
 import json
 import random
 import re
@@ -339,16 +341,81 @@ def cmd_similar(argv: list[str]) -> int:
 # ── draw ────────────────────────────────────────────────────
 
 
+def _range_filter(course: Course, opts) -> tuple[list[str], list[str], list[str]]:
+    """--lectures / --topics / --rounds 로 고른 범위 안의 문제 id, 범위 설명, 걸쳐 있어 뺀 문제 id.
+
+    강의자료는 근거 쪽(sources)이 **모두** 고른 파일 안에 있어야 범위 안이다.
+    범위 밖 자료도 근거로 쓴 문제는 범위 밖 지식을 요구하므로 뺀다.
+    """
+    qs = course.questions
+    labels: list[str] = []
+    ids = sorted(qs)
+    partial: list[str] = []
+    en = course.workbook.get("lang") == "en"
+
+    if opts.lectures:
+        known = {src["file"] for q in qs.values() for src in q["sources"]}
+        lec_dir = course.path / "input" / "lectures"
+        if lec_dir.is_dir():
+            known |= {f.name for f in lec_dir.iterdir() if f.is_file()}
+        known = sorted(known, key=str.lower)
+        pats = [p.lower() for p in opts.lectures]
+        hit = lambda f: any(fnmatch.fnmatchcase(f.lower(), p) for p in pats)  # noqa: E731
+        empty = [p for p, low in zip(opts.lectures, pats) if not any(fnmatch.fnmatchcase(f.lower(), low) for f in known)]
+        if empty:
+            sys.exit(f"오류  맞는 강의자료가 없다: {', '.join(empty)}\n  있는 강의자료: {', '.join(known)}")
+        matched = [f for f in known if hit(f)]
+        inside = []
+        for qid in ids:
+            files = {src["file"] for src in qs[qid]["sources"]}
+            if all(hit(f) for f in files):
+                inside.append(qid)
+            elif any(hit(f) for f in files):
+                partial.append(qid)
+        ids = inside
+        stems = [Path(f).stem for f in matched]
+        labels.append(", ".join(stems) if len(stems) <= 3 else f"{stems[0]}–{stems[-1]}")
+
+    if opts.topics:
+        topics = {t["id"]: t.get("title", t["id"]) for t in _topics(course)}
+        unknown = [t for t in opts.topics if t not in topics]
+        if unknown:
+            sys.exit(f"오류  없는 토픽: {', '.join(unknown)}\n  있는 토픽: " + ", ".join(f"{k} ({v})" for k, v in topics.items()))
+        ids = [qid for qid in ids if qs[qid]["topic"] in opts.topics]
+        labels.append(", ".join(topics[t] for t in opts.topics))
+
+    if opts.rounds:
+        have = sorted({q.get("round", 1) for q in qs.values()})
+        unknown = [r for r in opts.rounds if r not in have]
+        if unknown:
+            sys.exit(f"오류  없는 회차: {', '.join(map(str, unknown))} (있는 회차: {', '.join(map(str, have))})")
+        ids = [qid for qid in ids if qs[qid].get("round", 1) in opts.rounds]
+        rs = sorted(opts.rounds)
+        labels.append(("Round " + ", ".join(map(str, rs))) if en else ("·".join(map(str, rs)) + "회"))
+
+    # 강의자료에 걸쳐 빠진 문제 중 토픽·회차로는 범위 안이던 것만 알린다
+    partial = [qid for qid in partial
+               if (not opts.topics or qs[qid]["topic"] in opts.topics)
+               and (not opts.rounds or qs[qid].get("round", 1) in opts.rounds)]
+    return ids, labels, partial
+
+
 def cmd_draw(argv: list[str]) -> int:
     ap = argparse.ArgumentParser(prog="xcram draw", description="풀에서 뽑아 세트 만들기")
     ap.add_argument("course", type=Path)
-    ap.add_argument("--count", type=int, required=True, help="뽑을 문제 수")
+    ap.add_argument("--count", type=int, help="뽑을 문제 수 (없으면 고른 범위 안의 문제 전부. 수치 변형은 묶음마다 하나)")
     ap.add_argument("--seed", type=int, help="같은 시드면 같은 조합이 나온다 (없으면 임의로 정해 알려준다)")
     ap.add_argument("--name", help="세트 이름 (기본 draw-<시드>)")
     ap.add_argument("--avoid", nargs="*", default=[], metavar="세트", help="이 세트들에 든 문제는 되도록 피한다 (workbook, 2, draw-7 …)")
     ap.add_argument("--include-unverified", action="store_true", help="검증을 통과하지 않은 문제도 뽑는다")
     ap.add_argument("--title", help="세트 제목 (기본은 workbook.json의 제목)")
+    rng_args = ap.add_argument_group("범위", "여러 개를 주면 모두 만족하는 문제만 (같은 옵션 안에서는 하나라도 맞으면)")
+    rng_args.add_argument("--lectures", nargs="+", metavar="파일", help="강의자료 파일 이름이나 glob (lec05.pdf, 'lec0[5-8]*'). 근거 쪽이 모두 이 안에 있는 문제만")
+    rng_args.add_argument("--topics", nargs="+", metavar="토픽", help="토픽 id (xcram pool 에 나온 것)")
+    rng_args.add_argument("--rounds", nargs="+", type=int, metavar="회차", help="만든 회차")
     opts = ap.parse_args(argv)
+    if opts.count is not None and opts.count < 1:
+        sys.exit("오류  --count 는 1 이상")
     course = _open(opts.course)
     if not course.workbook:
         sys.exit("오류  workbook.json이 없다. 첫 문제집을 만든 뒤에 뽑는다.")
@@ -359,8 +426,11 @@ def cmd_draw(argv: list[str]) -> int:
         sys.exit(f"오류  없는 세트: {', '.join(unknown)} (있는 세트: {', '.join(sets)})")
     avoided = {q for s in opts.avoid for q in sets[s]}
 
-    usable = [qid for qid in sorted(course.questions) if opts.include_unverified or states[qid]["verdict"] == "verified"]
+    in_range, range_labels, partial = _range_filter(course, opts)
+    usable = [qid for qid in in_range if opts.include_unverified or states[qid]["verdict"] == "verified"]
     if not usable:
+        if range_labels and not in_range:
+            sys.exit(f"고른 범위({' · '.join(range_labels)})에 든 문제가 없다.")
         sys.exit("뽑을 수 있는 문제가 없다 (검증을 통과한 문제가 없다. --include-unverified 를 쓰거나 먼저 검증한다).")
     seed = opts.seed if opts.seed is not None else random.SystemRandom().randrange(1, 10000)
     rng = random.Random(seed)
@@ -377,7 +447,8 @@ def cmd_draw(argv: list[str]) -> int:
         by_topic[course.questions[members[0]]["topic"]].append(members)
 
     topics = [t for t in _topics(course) if by_topic.get(t["id"])]
-    count = min(opts.count, sum(len(by_topic[t["id"]]) for t in topics))
+    available = sum(len(by_topic[t["id"]]) for t in topics)
+    count = available if opts.count is None else min(opts.count, available)
     # 토픽 가중치에 비례해 자리를 나누고, 문제가 모자란 토픽의 몫은 남는 토픽에 넘긴다.
     quota = {t["id"]: 0 for t in topics}
     while sum(quota.values()) < count:
@@ -410,10 +481,13 @@ def cmd_draw(argv: list[str]) -> int:
     titles = [t for t in order if t in sections] + [t for t in sections if t not in order]
 
     lang = course.workbook.get("lang", "ko")
+    subtitle = (f"Drawn from the pool · {len(picked)} problems · seed {seed}" if lang == "en"
+                else f"문제 풀에서 뽑은 {len(picked)}문제 · 시드 {seed}")
+    if range_labels:
+        subtitle = " · ".join(range_labels) + " · " + subtitle
     wb = {
         "title": opts.title or course.workbook["title"],
-        "subtitle": (f"Drawn from the pool · {len(picked)} problems · seed {seed}" if lang == "en"
-                     else f"문제 풀에서 뽑은 {len(picked)}문제 · 시드 {seed}"),
+        "subtitle": subtitle,
         "lang": lang,
         "style": course.workbook.get("style", "workbook"),
         "sections": [{"title": t, "questions": sections[t]} for t in titles],
@@ -431,7 +505,14 @@ def cmd_draw(argv: list[str]) -> int:
     points = sum(course.questions[q]["points"] for q in picked)
     types = Counter(course.questions[q]["type"] for q in picked)
     print(f"세트 '{name}': {len(picked)}문제, {points:g}점 · " + " ".join(f"{k}×{v}" for k, v in types.most_common()) + f" · 시드 {seed}")
-    if count < opts.count:
+    if range_labels:
+        print(f"  범위: {' · '.join(range_labels)} → 범위 안 문제 {len(in_range)}개, 뽑을 수 있는 묶음 {available}개")
+        if partial:
+            print(f"  범위 밖 강의자료도 근거로 써서 뺀 문제 {len(partial)}개: {', '.join(partial)}")
+        unverified = len(in_range) - len(usable)
+        if unverified:
+            print(f"  검증을 통과하지 않아 뺀 문제 {unverified}개 (--include-unverified 로 넣을 수 있다)")
+    if opts.count is not None and count < opts.count:
         print(f"  뽑을 수 있는 문제가 {count}개뿐이라 {opts.count}개를 채우지 못했다.")
     for t in titles:
         print(f"  {t}: {', '.join(sections[t])}")

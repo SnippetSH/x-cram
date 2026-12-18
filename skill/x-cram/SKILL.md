@@ -37,7 +37,7 @@ uv run --project "${CLAUDE_SKILL_DIR}" "${CLAUDE_SKILL_DIR}/tools/xcram.py" <명
 | `xcram verify status\|prepare\|grade\|recompute\|record <과목 폴더> …` | 검증 |
 | `xcram pool <과목 폴더>` | 이미 낸 문제를 토픽·각도별로 보기, 다음 회차와 다음 문제 id |
 | `xcram similar <과목 폴더> [id]` | 서로 비슷한 문제, 시험 단서와 비슷한 문제 찾기. 언어가 다른 쌍은 읽고 판단할 후보로 보여준다 |
-| `xcram draw <과목 폴더> --count N` | 풀에서 뽑아 새 세트 만들기 |
+| `xcram draw <과목 폴더> [--count N] [--lectures 파일…] [--topics 토픽…] [--rounds 회차…]` | 풀에서 뽑아 새 세트 만들기. 범위를 주면 그 안에서만 |
 | `xcram styles` | 고를 수 있는 문제지 스타일 |
 | `xcram fonts [과목 폴더]` | 글꼴 확인: 폴더에 든 글꼴 이름, 스타일별로 실제 쓰일 글꼴 |
 
@@ -55,6 +55,7 @@ uv run --project "${CLAUDE_SKILL_DIR}" "${CLAUDE_SKILL_DIR}/tools/xcram.py" <명
 | 처음부터 만들기 (`questions/`가 비어 있다) | 아래 "만드는 순서" 전체 |
 | **이미 문제집이 있는 폴더에서 다시 "만들어줘"**, "한 회 더", "다른 문제로" | 새 회차를 만든다: [references/rounds.md](references/rounds.md). 기존 문제는 그대로 둔다 |
 | "있는 문제로 섞어서", "N문제만 뽑아줘" | 풀에서 뽑기: [references/rounds.md](references/rounds.md)의 `xcram draw` |
+| "5~8주차만", "중간고사 범위로", "이 단원만 모아서" | 범위를 골라 뽑기: [references/rounds.md](references/rounds.md)의 "범위 골라 뽑기" |
 | "12번 고쳐줘", "7번 빼줘", 순서 바꾸기 | [references/fix.md](references/fix.md) |
 | 스타일만 바꾸기 | `workbook.json`의 `style`을 고치고 `xcram build`. 문제와 검증 기록은 그대로다 |
 | 글꼴 바꾸기, "이 글꼴로 해줘" | 아래 "글꼴". 문제와 검증 기록은 그대로다 |
