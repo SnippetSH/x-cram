@@ -20,6 +20,8 @@ uv run --project "${CLAUDE_SKILL_DIR}" "${CLAUDE_SKILL_DIR}/tools/xcram.py" <명
 ```
 
 이 문서와 참조 문서에서는 위 명령을 `xcram <명령>`으로 줄여 쓴다. 실제로 실행할 때는 줄이지 않은 꼴로 쓴다.
+같은 일을 하는 짧은 입구가 스킬 폴더에 있다: `"${CLAUDE_SKILL_DIR}/xcram" <명령> ...` (macOS, Linux, Git Bash),
+PowerShell·cmd는 `<스킬 폴더>\xcram.cmd <명령> ...`. 실행 권한이 없다고 나오면 앞에 `sh`를 붙이거나 위의 긴 꼴을 쓴다.
 위 명령의 경로가 달러 기호로 시작하는 변수 꼴 그대로 보인다면(Antigravity 등 치환을 지원하지 않는 에이전트),
 `uv run --project "<스킬 폴더>" "<스킬 폴더>/tools/xcram.py" <명령> ...`처럼 이 `SKILL.md`가 있는 폴더의 절대 경로로 바꿔 쓴다.
 그 변수는 셸 환경변수가 아니므로 bash나 PowerShell에서 그대로 실행하면 실패한다.
@@ -39,6 +41,7 @@ uv run --project "${CLAUDE_SKILL_DIR}" "${CLAUDE_SKILL_DIR}/tools/xcram.py" <명
 | `xcram similar <과목 폴더> [id]` | 서로 비슷한 문제, 시험 단서와 비슷한 문제 찾기. 언어가 다른 쌍은 읽고 판단할 후보로 보여준다 |
 | `xcram draw <과목 폴더> [--count N] [--lectures 파일…] [--topics 토픽…] [--rounds 회차…] [--origin past\|made]` | 풀에서 뽑아 새 세트 만들기. 범위를 주면 그 안에서만 |
 | `xcram past import\|status\|crop\|compare <과목 폴더> …` | 기출 재조판: 시험지 원문 문항을 문제 풀로 옮기기(`--style`), 진행 상황, 시험지 그림 자르기, 원문과 나란히 대조 |
+| `xcram index\|search\|card\|page\|map\|weak <과목 폴더> …` | 자료 찾아보기와 약점 기록. 질문에 답하는 x-tutor 스킬이 쓴다 (이 스킬에서는 `xcram pool`이 약점을 보여주는 것만 쓴다) |
 | `xcram styles` | 고를 수 있는 문제지 스타일 |
 | `xcram fonts [과목 폴더]` | 글꼴 확인: 폴더에 든 글꼴 이름, 스타일별로 실제 쓰일 글꼴 |
 
@@ -65,6 +68,7 @@ uv run --project "${CLAUDE_SKILL_DIR}" "${CLAUDE_SKILL_DIR}/tools/xcram.py" <명
 | 스타일만 바꾸기 | `workbook.json`의 `style`을 고치고 `xcram build`. 문제와 검증 기록은 그대로다 |
 | 글꼴 바꾸기, "이 글꼴로 해줘" | 아래 "글꼴". 문제와 검증 기록은 그대로다 |
 | 자료가 추가됨 | 추출부터 다시. 이미 있는 산출물은 고쳐 쓴다. 토픽 지도를 다시 만들 때 이미 있는 문제(기출 포함)가 쓰는 토픽 id는 바꾸지 않는다 |
+| 개념 설명, 기출 풀이 질문, 내 풀이 첨삭 ("이거 어떻게 풀어?") | 문제집을 만드는 일이 아니다. x-tutor 스킬로 답한다 (같은 과목 폴더를 쓴다) |
 | 기출을 정리해 둔 폴더에 강의자료를 더함 ("예상 문제 만들어줘" 포함) | 자료가 추가된 경우와 같이 하고, 기출 해설에 강의 근거를 채운다 ([references/past.md](references/past.md) 7절). 예상 문제를 원하면 이어서 "처음부터 만들기" |
 
 ## 시작할 때 정하는 것
@@ -144,7 +148,8 @@ xcram build <과목 폴더>     # 빌드 완료 줄에 쓰인 글꼴이 찍힌�
 <과목 폴더>/
 ├── input/lectures/        강의자료 (PDF 권장)
 ├── input/exams/           족보, 후기 화면, 메모 (없어도 된다)
-├── work/                  분석 산출물, 검증 기록
+├── input/solutions/       교수 풀이, 모범답안, 채점 기준 (없어도 된다. 기출 정답의 근거, x-tutor의 풀이 방식)
+├── work/                  분석 산출물, 검증 기록. x-tutor가 쓰는 색인(index/)과 약점 기록(weak_points.json)도 여기 있다
 ├── questions/q-0001.json  문제 1개 = 파일 1개
 ├── assets/q-0001/         그 문제의 그림과 확인 스크립트
 ├── workbook.json          제목, 스타일, 언어, 문제 순서 (1회)

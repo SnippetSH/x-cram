@@ -16,9 +16,20 @@
     xcram styles                      고를 수 있는 문제지 스타일
     xcram fonts [과목 폴더]            글꼴 확인: 폴더에 든 글꼴 이름, 스타일별로 쓰일 글꼴
 
+찾아보기 (x-tutor 스킬이 쓴다. 한 번 읽어 글로 남긴 쪽 카드를 색인하고, 원본은 필요한 쪽만 연다):
+
+    xcram index <과목 폴더> [--todo] [--audit N] [--verdict ID=판정 ...]   카드·시험 단서·문제 색인, 카드를 쓸 파일과 쪽, 카드 대조 목록과 기록
+    xcram search <과목 폴더> "질의" [--kind K] [--topic T] [--file F] [-k 8]   색인에서 찾기 (짧은 행)
+    xcram card <과목 폴더> <id ...> [--part j]   카드 전체. 시험 문항·문제·요약 id도 된다. --part: 문항의 소문항 하나만
+    xcram page <과목 폴더> <파일 또는 카드 id> [쪽 ...] [--pdf]   원본 쪽의 글과 이미지 경로 (쪽은 슬라이드에 찍힌 번호)
+    xcram map <과목 폴더> [--start] [--file F]   과목 지도: 강의 목차, 토픽, 기출, 약점. --file: 파일 하나의 목차만
+    xcram weak <과목 폴더> [add|seen|resolved ...]   약점 기록
+
 "xcram"은 다음을 줄여 쓴 것이다 (SKILL은 이 스킬 폴더의 절대 경로):
 
     uv run --project "SKILL" "SKILL/tools/xcram.py" <명령> ...
+
+같은 일을 하는 짧은 입구: SKILL/xcram <명령> ... (macOS, Linux, Git Bash), SKILL\\xcram.cmd <명령> ... (PowerShell, cmd)
 
 각 명령에 --help 를 붙이면 자세한 사용법이 나온다.
 """
@@ -143,14 +154,15 @@ def cmd_init(argv: list[str]) -> int:
     ap.add_argument("--title", help="문제집 제목 (나중에 workbook.json에서 바꿀 수 있다)")
     opts = ap.parse_args(argv)
     course = opts.folder.resolve()
-    for sub in ("input/lectures", "input/exams", "work", "questions", "assets"):
+    for sub in ("input/lectures", "input/exams", "input/solutions", "work", "questions", "assets"):
         (course / sub).mkdir(parents=True, exist_ok=True)
     ignore = course / ".gitignore"
     if not ignore.exists():
-        ignore.write_text("build/\n.xcram/\nwork/extracted/\nwork/verify/\n", encoding="utf-8")
+        ignore.write_text("build/\n.xcram/\nwork/extracted/\nwork/verify/\nwork/index/index.sqlite\nwork/index/manifest.json\n", encoding="utf-8")
     print(f"과목 폴더  {course}")
     print("  input/lectures/   강의자료 (PDF 권장. PPTX는 글만 읽힌다)")
     print("  input/exams/      족보, 수강 후기 화면, 메모 등 시험에 대해 아는 모든 것 (없어도 된다)")
+    print("  input/solutions/  교수 풀이, 모범답안, 채점 기준 (없어도 된다. x-tutor가 풀이 방식을 맞추는 데 쓴다)")
     print("자료를 넣은 뒤: xcram extract <과목 폴더>")
     if opts.title:
         print(f"제목 '{opts.title}'은 문제를 만든 뒤 workbook.json에 적는다.")
@@ -183,6 +195,10 @@ def main() -> int:
         return cmd_init(rest)
     if cmd in ("pool", "similar", "draw"):
         from pool import COMMANDS
+
+        return COMMANDS[cmd](rest)
+    if cmd in ("index", "search", "card", "page", "map", "weak"):
+        from index import COMMANDS
 
         return COMMANDS[cmd](rest)
     if cmd == "past":

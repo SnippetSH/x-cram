@@ -1,0 +1,89 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "cards.schema.json",
+  "title": "x-cram 쪽 카드",
+  "description": "입력 파일 하나(강의자료, 교수 풀이)를 쪽 단위로 한 번 읽어 글로 남긴 것. work/index/cards/<분류>/<파일 이름>.json. x-tutor가 원본 대신 이것을 조회한다.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["source", "cards"],
+  "properties": {
+    "source": {
+      "type": "string",
+      "pattern": "^input/(lectures|solutions)/[^/]+$",
+      "description": "원본 파일 경로 (과목 폴더 기준)"
+    },
+    "hash": {
+      "type": "string",
+      "description": "카드를 쓸 때 본 원본의 해시 (xcram index --todo가 알려준다). 원본이 바뀌면 달라져서 다시 쓸 파일로 잡힌다"
+    },
+    "outline": {
+      "description": "이 파일의 목차. 과목 지도(L0)에 그대로 실린다. 5–12줄",
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["pages", "title"],
+        "properties": {
+          "pages": {
+            "description": "[첫 쪽, 끝 쪽]",
+            "type": "array",
+            "minItems": 2,
+            "maxItems": 2,
+            "items": { "type": "integer", "minimum": 1 }
+          },
+          "title": { "type": "string", "minLength": 1 }
+        }
+      }
+    },
+    "skipped": {
+      "description": "일부러 카드를 쓰지 않은 쪽 (표지, 간지, 목차, 빈 쪽)",
+      "type": "array",
+      "uniqueItems": true,
+      "items": { "type": "integer", "minimum": 1 }
+    },
+    "cards": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["id", "page", "title", "summary", "keywords"],
+        "properties": {
+          "id": {
+            "type": "string",
+            "pattern": "^[^#]+#p[0-9]+(#[0-9]+)?$",
+            "description": "<파일 이름(확장자 없이)>#p<쪽>. 한 쪽을 여러 카드로 나누면 #p12#1, #p12#2"
+          },
+          "page": { "type": "integer", "minimum": 1, "description": "PDF의 쪽 (all.txt의 === p.N ===, pNNN.png의 N)" },
+          "printed": {
+            "type": ["integer", "string"],
+            "description": "슬라이드에 찍힌 쪽 번호. PDF의 쪽과 같으면 생략한다. 답의 근거(파일, 쪽)에는 이 번호가 달린다"
+          },
+          "title": { "type": "string", "minLength": 1, "description": "쪽의 제목. 슬라이드 제목이 있으면 그대로" },
+          "summary": { "type": "string", "minLength": 1, "description": "이 쪽이 말하는 것 2–4줄" },
+          "keywords": {
+            "description": "검색어. 용어와 그 동의어를 한국어·영어로 모두 넣는다",
+            "type": "array",
+            "minItems": 1,
+            "items": { "type": "string", "minLength": 1 }
+          },
+          "facts": {
+            "description": "틀리면 안 되는 것(수치, 주소, 정의, 식)을 원문 그대로",
+            "type": "array",
+            "items": { "type": "string", "minLength": 1 }
+          },
+          "caveats": {
+            "description": "원문의 오타·오류로 보이는 곳. facts에는 원문대로 두고 여기에 '원문 표기 → 왜 의심되는지'를 적는다. 튜터가 답할 때 함께 알린다",
+            "type": "array",
+            "items": { "type": "string", "minLength": 1 }
+          },
+          "figure": { "type": "string", "description": "그림·표·코드를 글로 옮긴 것" },
+          "transcript": { "type": "string", "description": "쪽 전체를 옮겨 적은 것. 손글씨 풀이·채점 기준에 쓴다 (수식은 Typst 표기)" },
+          "topics": { "type": "array", "items": { "type": "string", "minLength": 1 }, "description": "토픽 id (work/topic_map.json이 있으면 그 id)" },
+          "evidence": { "type": "array", "items": { "type": "string", "minLength": 1 }, "description": "이 쪽의 내용을 물은 시험 단서 id (exam_evidence.json의 items·hints). 소문항이 여럿인 문항은 이 쪽으로 답할 수 있는 소문항마다 id#소문항 (2022-2-mid-8#b)" },
+          "solves": { "type": "array", "items": { "type": "string", "minLength": 1 }, "description": "교수 풀이: 이 쪽이 푸는 기출 문항 id (exam_evidence.json의 items). 소문항 하나만 풀면 id#소문항" },
+          "needs_original": { "type": "boolean", "description": "글로 옮길 수 없는 쪽 (복잡한 회로도, 긴 표). 질문이 오면 쪽 이미지를 연다" }
+        }
+      }
+    }
+  }
+}

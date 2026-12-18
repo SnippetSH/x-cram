@@ -4,7 +4,7 @@
     xcram extract <과목 폴더>
     xcram extract <과목 폴더> --force     # 이미 뽑은 것도 다시
 
-input/lectures, input/exams 아래의 파일마다 work/extracted/<분류>/<파일 이름>/ 을 만든다.
+input/lectures, input/exams, input/solutions(교수 풀이) 아래의 파일마다 work/extracted/<분류>/<파일 이름>/ 을 만든다.
   all.txt       전체 글. "=== p.14 ===" 로 쪽을 나눈다 (훑어 읽기·검색용)
   p014.png      쪽 이미지 (그림·표·수식이 많은 쪽, 스캔본은 이걸 직접 본다)
   index.json    쪽별 글자 수, 그림 수, 글이 적은 쪽 표시
@@ -82,7 +82,7 @@ def main() -> int:
 
     course = opts.course.resolve()
     found = False
-    for group in ("lectures", "exams"):
+    for group in ("lectures", "exams", "solutions"):
         for src in sorted((course / "input" / group).glob("*")):
             # 점으로 시작하는 파일(macOS의 ._*, .DS_Store)은 자료가 아니다
             if src.name.startswith(".") or src.name == "__MACOSX":
@@ -119,7 +119,7 @@ def main() -> int:
                 line += f"\n    글이 적은 쪽(이미지로 볼 것) {len(low)}개: {shown}"
             print(line)
     if not found:
-        print("input/lectures, input/exams 에 파일이 없다.")
+        print("input/lectures, input/exams, input/solutions 에 파일이 없다.")
         return 1
     return 0
 

@@ -103,6 +103,8 @@ def cmd_pool(argv: list[str]) -> int:
     next_round = max(rounds, default=0) + 1
     next_id = f"q-{max(int(q[2:]) for q in course.questions) + 1:04d}"
     n_past = sum(1 for q in course.questions.values() if _round(q) is None)
+    # 튜터(x-tutor)가 쌓은 약점 기록. 새 회차에서 그 토픽과 각도에 자리를 더 준다
+    weak, stray = _weak_by_topic(course)
 
     if opts.json:
         print(json.dumps({
@@ -113,6 +115,8 @@ def cmd_pool(argv: list[str]) -> int:
                 {
                     "id": t["id"], "title": t.get("title", t["id"]), "grade": t.get("grade"), "weight": t.get("weight"),
                     "asked_as": t.get("asked_as", []),
+                    "weak_points": [{k: w.get(k) for k in ("id", "what", "seen", "last", "cards", "found_by") if w.get(k) is not None}
+                                    for w in weak.get(t["id"], [])],
                     "questions": [
                         {
                             "id": qid, "round": _round(course.questions[qid]), "type": course.questions[qid]["type"],
@@ -126,6 +130,7 @@ def cmd_pool(argv: list[str]) -> int:
                 }
                 for t in _topics(course)
             ],
+            "weak_points_without_topic": [{k: w.get(k) for k in ("id", "topic", "what", "seen", "last", "cards") if w.get(k) is not None} for w in stray],
         }, ensure_ascii=False, indent=2))
         return 0
 
@@ -139,9 +144,12 @@ def cmd_pool(argv: list[str]) -> int:
         head = f"{t.get('grade') or '-'} {t.get('weight', 0):.3f}  {t['id']}"
         if not ids:
             print(f"{head}  — 아직 문제 없음")
-            continue
-        types = Counter(course.questions[q]["type"] for q in ids)
-        print(f"{head}  문제 {len(ids)}개 · " + " ".join(f"{k}×{v}" for k, v in types.most_common()))
+        else:
+            types = Counter(course.questions[q]["type"] for q in ids)
+            print(f"{head}  문제 {len(ids)}개 · " + " ".join(f"{k}×{v}" for k, v in types.most_common()))
+        for w in weak.get(t["id"], []):
+            how = f"  (강의 쪽 {w['found_by']}로 찾은 토픽. 기록에는 '{w.get('topic')}')" if w.get("found_by") else ""
+            print(f"   ! 약점 {w.get('id', '')} ({w.get('seen', 1)}회): {w.get('what', '')}{how}")
         for qid in ids:
             q = course.questions[qid]
             mark = {"verified": " ", "flagged": "×", "pending": "?"}[states[qid]["verdict"]]
@@ -149,8 +157,43 @@ def cmd_pool(argv: list[str]) -> int:
             variant = f" ← {q['variant_of']}의 수치 변형" if "variant_of" in q else ""
             when = f"[{q['origin']['label']}]" if _round(q) is None else f"[{_round(q)}회]"
             print(f"   {mark} {qid} {when} {q['type']:<5} {ORIGIN_KO[q['origin']['kind']]}  {angle}{variant}")
-    print("\n? = 검증 대기, × = 검증 탈락(기출은 검토 필요). 새 회차는 여기 없는 각도와 유형으로 낸다.")
+    for w in stray:
+        where = f", 강의 쪽 {', '.join(w['cards'])}" if w.get("cards") else ""
+        print(f"! 약점 {w.get('id', '')} (토픽 '{w.get('topic')}'가 지도에 없다{where}, {w.get('seen', 1)}회): {w.get('what', '')}")
+    print("\n? = 검증 대기, × = 검증 탈락(기출은 검토 필요). 새 회차는 여기 없는 각도와 유형으로 낸다."
+          + (" ! = 학생이 틀린 것(약점). 그 토픽과 각도에 자리를 더 준다." if weak else ""))
     return 0
+
+
+def _weak_by_topic(course: Course) -> tuple[dict[str, list[dict]], list[dict]]:
+    """튜터(x-tutor)가 쌓은 약점 기록을 토픽별로 묶는다. (토픽 id → 약점들, 토픽을 찾지 못한 약점들)
+    약점에 적힌 토픽 이름이 지도에 없으면(튜터를 쓸 때는 토픽 지도가 없었을 수 있다) 같이 적힌 강의 쪽(cards)을 다루는 토픽을 찾는다.
+    여러 토픽이 걸리면 가중치가 가장 높은 것 하나에 붙인다 (약점 하나에 자리 하나)."""
+    topics = _topics(course)
+    ids = {t["id"] for t in topics}
+    by_page = defaultdict(list)  # (파일 이름, PDF 쪽) → 토픽들
+    for t in topics:
+        for lec in t.get("lectures") or []:
+            for page in lec.get("pages") or []:
+                by_page[(Path(str(lec.get("file", ""))).stem, page)].append(t)
+    weak, stray = defaultdict(list), []
+    for w in _load(course.path / "work" / "weak_points.json", {}).get("items", []):
+        if w.get("resolved"):
+            continue  # 고쳐진 약점에는 자리를 더 주지 않는다
+        if w.get("topic") in ids:
+            weak[w["topic"]].append(w)
+            continue
+        found = None  # (토픽, 그 토픽을 찾게 해 준 카드 id)
+        for cid in w.get("cards") or []:
+            m = re.fullmatch(r"(.+?)#p(\d+)(#\d+)?", str(cid))
+            for t in by_page.get((m.group(1), int(m.group(2))), []) if m else []:
+                if found is None or (t.get("weight") or 0) > (found[0].get("weight") or 0):
+                    found = (t, cid)
+        if found:
+            weak[found[0]["id"]].append({**w, "found_by": found[1]})
+        else:
+            stray.append(w)
+    return weak, stray
 
 
 # ── similar ─────────────────────────────────────────────────

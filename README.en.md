@@ -21,6 +21,24 @@ The book is written in the language of your request: ask in English and you get 
 
 Retypeset past exams are for personal study only. The exam author holds the copyright, so don't share the output.
 
+## Tutor (x-tutor)
+
+A second skill installed alongside x-cram. It **answers questions** from the materials in the same course folder.
+
+- **Read once, look up after:** it reads your lectures, past exams, and the professor's worked solutions a single time, writes a short card for every page, and indexes them. After that, each question is answered by searching the index and opening only the pages it needs, so large course folders and long conversations stay cheap.
+- **Cited answers:** every answer points to the lecture file and page it came from (the page number printed on the slide), and says so when something goes beyond the lecture materials.
+- **Match your professor's method:** put worked solutions, model answers, or grading rubrics in `input/solutions/`. The tutor notes the professor's notation and solution steps and follows them when explaining or reviewing.
+- **Feeds the next practice set:** mistakes the tutor confirms while reviewing your work are recorded, and x-cram gives those topics more problems in the next set.
+- **Stays local:** the index and all records are kept inside the course folder.
+
+| You ask | It does |
+|---|---|
+| "Explain the bit-band alias address calculation again" | Finds the pages and explains |
+| "How do I solve question 5 of the 2022 midterm?" | Finds the exam question and the professor's solution (if any) and walks through its steps |
+| (a photo or text of your solution) "Fix this the way my professor writes it" | Compares it with the professor's solutions: notation, steps, omissions, then shows a corrected version |
+| "Which parts of week 6 showed up on exams?" | Answers from the per-topic exam record |
+| "Summarize what I keep getting wrong" | Shows the recorded weak points |
+
 ## Layouts
 
 The same problems can be typeset in any of the three layouts below. You can switch layouts later without changing the problems.
@@ -46,7 +64,8 @@ Put your materials in a course folder and run the skill. The agent then works th
 circuits/
 └── input/
     ├── lectures/    lecture materials (PDF recommended)
-    └── exams/       past exams, syllabus, student notes, screenshots (optional)
+    ├── exams/       past exams, syllabus, student notes, screenshots (optional)
+    └── solutions/   professor's worked solutions, model answers, rubrics (optional)
 ```
 
 | Step | What happens |
@@ -66,7 +85,7 @@ The work is split between the agent and scripts:
 
 ## Installation
 
-1. Install these two programs.
+1. Install these two programs. If you only want the tutor (x-tutor), uv is enough; Typst is used only to typeset practice books.
 
    | Program | macOS | Windows |
    |---|---|---|
@@ -85,8 +104,8 @@ The work is split between the agent and scripts:
 
    Or just give your agent the link to this repository and say "install this skill."
 
-The script copies the skill to `~/.claude/skills/x-cram` (Claude Code) and `~/.agents/skills/x-cram` (Antigravity and Codex).
-The tools and fonts it needs are all inside that folder, so you can delete the repository once it is installed.
+The script copies both skills (`x-cram` and `x-tutor`) to `~/.claude/skills/` (Claude Code) and `~/.agents/skills/` (Antigravity and Codex).
+The tools and fonts they need are all inside, so you can delete the repository once it is installed. x-tutor depends on the tools in the x-cram folder next to it, so keep the two together even if you only use the tutor.
 
 Other commands:
 
@@ -100,6 +119,8 @@ Other commands:
 
 In Claude Code and Antigravity, run `/x-cram` followed by your request, e.g. `/x-cram make a practice book from ./os-midterm`.
 In Codex, call it with `$x-cram`, or ask in your own words: "Use the x-cram skill to make an English practice book from the materials in `<dir>`."
+
+For the tutor, run `/x-tutor <course folder> <question>` (`$x-tutor` in Codex). The first call takes a while because it reads and indexes the materials; after that it answers right away.
 
 ## License
 

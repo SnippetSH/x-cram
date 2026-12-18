@@ -1,0 +1,9 @@
+#!/bin/sh
+# xcram: x-cram 도구 모음의 짧은 입구 (macOS, Linux, Windows의 Git Bash).
+#   <이 폴더>/xcram <명령> ...   ==   uv run --project <이 폴더> <이 폴더>/tools/xcram.py <명령> ...
+here="$(cd "$(dirname "$0")" && pwd)"
+if ! command -v uv >/dev/null 2>&1; then
+  echo "오류  uv가 없다: https://docs.astral.sh/uv/getting-started/installation/" >&2
+  exit 127
+fi
+exec uv run --project "$here" "$here/tools/xcram.py" "$@"
