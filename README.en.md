@@ -15,7 +15,7 @@ Works with agent-based AI tools such as Claude Code, Antigravity, and Codex.
 - **More practice sets:** run it again to get a **new set** that avoids repeating earlier problems, or shuffle existing problems into a different set.
 - **Output:** `workbook.pdf` (problems), `solutions.pdf` (answers and explanations), and `summary.pdf` (study summary).
 
-Output is in Korean by default. For English, just ask: "make the practice book in English."
+The book is written in the language of your request: ask in English and you get an English book, ask in Korean and you get a Korean one. To choose explicitly, say so: "make the practice book in Korean."
 
 ## Layouts
 
@@ -94,7 +94,7 @@ Other commands:
 
 ## Usage
 
-In Claude Code and Antigravity, run `/x-cram` and say `make it in English`
+In Claude Code and Antigravity, run `/x-cram` followed by your request, e.g. `/x-cram make a practice book from ./os-midterm`.
 In Codex, call it with `$x-cram`, or ask in your own words: "Use the x-cram skill to make an English practice book from the materials in `<dir>`."
 
 ## License
