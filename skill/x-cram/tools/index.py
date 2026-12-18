@@ -3,14 +3,18 @@
 
     xcram index  <과목 폴더> [--force]            카드·시험 단서·문제·요약을 색인하고 과목 지도를 다시 만든다
     xcram index  <과목 폴더> --todo [--file F]    카드를 써야 할 파일과 쪽 (에이전트가 쓸 차례)
-    xcram index  <과목 폴더> --audit N            카드 N장(수치를 글에서 확인 못 한 카드부터): 다른 에이전트가 원본과 대조한다
+    xcram index  <과목 폴더> --audit N [--pack]   카드 N장(수치를 글에서 확인 못 한 카드부터): 다른 에이전트가 원본과 대조한다. --pack: 묶음으로 찍는다
     xcram index  <과목 폴더> --verdict ID=판정[:메모] …   대조 결과를 work/index/audit.json에 적는다 (ok | flaw | wrong)
-    xcram search <과목 폴더> "질의" [--kind K …] [--topic T] [--file F] [-k 8]
-    xcram card   <과목 폴더> <id …> [--part j]    카드 전체 (L1). 시험 문항·문제·요약의 id도 된다. --part: 소문항 하나만
+    xcram audit  <과목 폴더> [N] [--pack [id …]] [--verdict …]   위 셋을 한 명령으로
+    xcram search <과목 폴더> "질의" [--kind K …] [--topic T] [--file F] [-k 8] [--scope S] [--first]
+    xcram card   <과목 폴더> <id …> [--part j] [--budget 줄]   카드 전체 (L1). 시험 문항·문제·요약의 id도 된다. --part: 소문항 하나만
     xcram page   <과목 폴더> <파일 또는 카드 id> [쪽 …]   원본 글과 쪽 이미지 경로 (L2). 쪽은 슬라이드에 찍힌 번호 (--pdf: PDF의 쪽)
-    xcram map    <과목 폴더> [--start]            과목 지도 (L0). --start: 풀이 스타일·설정·지난 대화 메모까지
+    xcram map    <과목 폴더> [--start] [--scope S] [--budget 줄]   과목 지도 (L0). --start: 풀이 스타일·설정·최근 대화 메모까지
     xcram map    <과목 폴더> --file F             파일 하나의 목차와 그 내용을 물은 시험 단서만
     xcram weak   <과목 폴더> [add|seen|resolved …]   약점 기록 보기, 더하기(--card: 그 내용을 다루는 강의 쪽), 횟수 늘리기, 고쳐짐
+
+색인할 때 도구가 스스로 보는 것: 증분 슬라이드(앞 쪽의 글이 다음 쪽에 그대로 든 쪽)를 묶어 카드를 쓸 쪽에서 빼고, 뽑힌 글이 깨진 쪽을 표시하고,
+다른 시험끼리 비슷한 문항을 이어 두고, 쪽마다 지문을 남겨 원본이 바뀌면 달라진 쪽만 알린다. 시험 범위(xcram scope)가 정해져 있으면 그 안에서만 본다.
 
 세 층으로 나눠 읽는다.
   L0 과목 지도   work/course_map.md               대화를 시작할 때 한 번
@@ -42,6 +46,8 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from jsonschema import Draft202012Validator  # noqa: E402
+from scope import Scope, hidden_ids, load_scope, notice as scope_notice  # noqa: E402
+from textkit import close, find_repeats, garbled, hint, overlay_groups  # noqa: E402
 from validate import PLACEHOLDER, SCHEMA_DIR, load_course  # noqa: E402
 
 CARD_GROUPS = {"lectures": "lecture", "solutions": "solution"}  # 카드를 쓰는 분류 → 색인의 kind
@@ -55,9 +61,10 @@ LOW_TEXT = 80
 FIELDS = ("title", "keywords", "facts", "summary", "figure", "body")
 WEIGHTS = (10.0, 6.0, 4.0, 2.0, 1.0, 1.0)  # 필드 가중치: title > keywords > facts > summary > figure, body
 K1 = 1.2
-SCHEMA_VERSION = 2
+SCHEMA_VERSION = 3
 MAX_PAGES = 3  # 질문 하나에 여는 원본 쪽 수의 기준
 VERDICTS = {"ok": "맞음", "flaw": "흠", "wrong": "틀림"}
+REPEAT_KO = {"same": "거의 같음", "variant": "수·이름만 다름", "similar": "비슷함", "recalled": "후기와 겹침"}
 
 # 조사: 질의어 끝에 붙어 있으면 뗀 꼴로도 찾는다 ("주소를" → "주소")
 PARTICLES = ("으로", "에서", "에게", "이란", "이라는", "란", "은", "는", "이", "가", "을", "를", "의", "에", "와", "과", "도", "로", "만")
@@ -68,7 +75,31 @@ ASCII_LOOKALIKE = {"–": "-", "—": "-", "−": "-", "‑": "-", "‒": "-", "
                    "⊕": " XOR ", "≈": "~=", "¬": "NOT ", "✓": "(v)", "✗": "(x)", "⌈": "ceil(", "⌉": ")", "⌊": "floor(", "⌋": ")"}
 
 
+_budget = {"limit": 0, "used": 0, "dropped": 0}
+
+
+def set_budget(lines: int | None) -> None:
+    """출력 줄 수의 상한. 넘는 줄은 찍지 않고 세어 두었다가 budget_note()가 알린다. 0이나 None이면 상한 없음."""
+    _budget.update(limit=max(lines or 0, 0), used=0, dropped=0)
+
+
+def budget_note() -> None:
+    if _budget["dropped"]:
+        print(f"… 외 {_budget['dropped']}줄 생략 (--budget {_budget['limit']}). 전부 보려면 --budget 0, 좁히려면 --file, --part, -k")
+    _budget.update(dropped=0, used=0)
+
+
 def out(text: str = "") -> None:
+    if _budget["limit"]:
+        n = text.count("\n") + 1
+        if _budget["used"] + n > _budget["limit"]:
+            keep = _budget["limit"] - _budget["used"]
+            _budget["dropped"] += n - max(keep, 0)
+            if keep <= 0:
+                return
+            text = "\n".join(text.split("\n")[:keep])
+            n = keep
+        _budget["used"] += n
     enc = (sys.stdout.encoding or "utf-8").lower().replace("-", "").replace("_", "")
     if enc != "utf8":
         chars = []
@@ -205,9 +236,20 @@ class PageLabels:
         return ", ".join(dict.fromkeys(spans))
 
 
+def labels_by_stem(course: Path) -> dict[str, PageLabels]:
+    """파일 이름(확장자 없이) → 쪽 번호 대응. 카드 파일만 읽는다 (색인을 만들지 않는다)."""
+    found = {}
+    for path in sorted((course / "work" / "index" / "cards" / "lectures").glob("*.json")):
+        data = _load(path, {})
+        cards = data.get("cards", []) if isinstance(data, dict) else []
+        found[path.stem] = PageLabels([c for c in cards if isinstance(c, dict)])
+    return found
+
+
 # 사실(facts)의 기계 검사: 카드에 적힌 수치·주소가 그 쪽에서 뽑은 글에 실제로 있는지 본다.
 # 에이전트의 판정에 기대지 않는다. 그림 안에만 있는 값은 글에 없으므로 "글로는 확인 못 함"으로 남는다.
-_FACT_TOKEN = re.compile(r"0x[0-9a-f_]+|0b[01_]+|(?<![a-z0-9._])\d+\.\d+|(?<![a-z0-9._])\d[\d,_]*\d(?![a-z])")
+_FACT_TOKEN = re.compile(r"0x[0-9a-f_]+|0b[01_]+|(?<![a-z0-9._])\d+\.\d+"
+                         r"|(?<![a-z0-9._,])\d{1,3}(?:,\d{3})+(?![a-z,\d])|(?<![a-z0-9._])\d[\d_]*\d(?![a-z])")
 
 
 def _squash(text: str) -> str:
@@ -234,9 +276,19 @@ def unverified_facts(card: dict, page_text: str) -> tuple[int, list[str]]:
     return len(tokens), [t for t in tokens if t not in text]
 
 
-def card_digest(card: dict) -> str:
-    """카드 한 장의 지문. 대조한 뒤 카드가 바뀌었는지 안다."""
-    return hashlib.sha256(json.dumps(card, ensure_ascii=False, sort_keys=True).encode()).hexdigest()[:12]
+LINK_FIELDS = ("evidence", "solves", "topics")  # 원본과 견주는 내용이 아니라 다른 것과 잇는 칸
+
+
+def card_digest(card: dict, links: bool = False) -> str:
+    """카드 한 장의 지문. 대조한 뒤 카드가 바뀌었는지 안다. 잇는 칸(evidence, solves, topics)은 빼고 센다:
+    시험 문항을 이어도 원본과 견준 판정은 그대로다. links=True는 예전 기록(잇는 칸까지 센 지문)과 견줄 때 쓴다."""
+    body = card if links else {k: v for k, v in card.items() if k not in LINK_FIELDS}
+    return hashlib.sha256(json.dumps(body, ensure_ascii=False, sort_keys=True).encode()).hexdigest()[:12]
+
+
+def same_card(card: dict, digest: str | None) -> bool:
+    """대조 기록의 지문이 지금 카드의 것인가 (예전 꼴의 지문도 받는다)."""
+    return digest in (card_digest(card), card_digest(card, links=True))
 
 
 # ── 입력 파일과 카드 ────────────────────────────────────────
@@ -260,6 +312,15 @@ class Source:
 
     def extracted(self, course: Path) -> Path:
         return course / "work" / "extracted" / self.group / self.stem
+
+    def texts(self, course: Path) -> dict[int, str]:
+        """쪽별로 뽑힌 글 (없으면 빈 dict)."""
+        if self.is_image or self.pages is None:
+            return {}
+        try:
+            return split_pages((self.extracted(course) / "all.txt").read_text(encoding="utf-8"))
+        except OSError:
+            return {}
 
     def card_path(self, course: Path) -> Path:
         return course / "work" / "index" / "cards" / self.group / f"{self.stem}.json"
@@ -288,7 +349,10 @@ class CardFile:
     data: dict | None = None  # 검사를 통과한 카드 파일
     hash: str = ""  # 지금 원본의 해시
     stale: bool = False  # 카드를 쓴 뒤 원본이 바뀌었다
-    todo: list[int] = field(default_factory=list)  # 카드도 없고 건너뛰지도 않은 쪽
+    todo: list[int] = field(default_factory=list)  # 카드도 없고 건너뛰지도 않은 쪽 (묶인 쪽 제외)
+    merged: dict[int, int] = field(default_factory=dict)  # 증분 슬라이드: 묶인 쪽 → 그 묶음의 마지막 쪽
+    garbled: dict[int, str] = field(default_factory=dict)  # 뽑힌 글이 깨진 쪽 → 이유
+    changed: list[int] | None = None  # 원본이 바뀌었을 때: 달라진 쪽 (쪽 지문이 있을 때만 안다)
     errors: list[str] = field(default_factory=list)
 
     @property
@@ -330,6 +394,8 @@ class Collected:
     weak: list[dict] = field(default_factory=list)
     labels: dict[str, PageLabels] = field(default_factory=dict)  # 파일 이름(확장자 없이) → 쪽 번호 대응
     fact_tokens: int = 0  # 기계 검사로 견준 수치 토막 수
+    fact_audited: int = 0  # 글에서는 못 찾았지만 원본과 견준 기록(맞음·흠)이 있어 표시를 뗀 토막 수
+    repeats: list[dict] = field(default_factory=list)  # 다른 시험끼리의 재출제·변형 후보 쌍 (textkit.find_repeats)
     errors: list[str] = field(default_factory=list)
     warnings: list[str] = field(default_factory=list)
 
@@ -445,7 +511,7 @@ def _check_cards(c: Collected, cf: CardFile, validator, evidence_ids: set[str], 
     elif data["hash"] != cf.hash:
         cf.stale = True
     cf.data = data
-    cf.todo = [p["page"] for p in (src.pages or []) if p["page"] not in used and p["page"] not in skipped]
+    cf.todo = [p["page"] for p in (src.pages or []) if p["page"] not in used and p["page"] not in skipped and p["page"] not in cf.merged]
 
 
 def collect(course: Path) -> Collected:
@@ -476,6 +542,7 @@ def collect(course: Path) -> Collected:
     # 원본과 견줘 맞다고(또는 흠만 있다고) 적힌 뒤 바뀌지 않은 카드는 사실 검사에서 뺀다
     audited = {row.get("digest") for audit in load_audits(course) for row in audit["cards"]
                if isinstance(row, dict) and row.get("verdict") in ("ok", "flaw")}
+    page_hashes = _load(index_dir(course) / "pages.json", {}) or {}
     validator = Draft202012Validator(json.loads((SCHEMA_DIR / "cards.schema.json").read_text(encoding="utf-8")))
     seen_ids: dict[str, str] = {}
     known_paths = set()
@@ -485,23 +552,30 @@ def collect(course: Path) -> Collected:
         c.cardfiles.append(cf)
         if src.pages is None:
             c.warnings.append(f"{src.rel}: 아직 추출하지 않았다 (xcram extract)")
+        raw_texts = src.texts(course)  # 쪽별로 뽑힌 글
+        if src.kind == "lecture":
+            cf.merged = overlay_groups(raw_texts, {p["page"]: p for p in src.pages or []})
+        cf.garbled = {page: why for page, text in sorted(raw_texts.items()) if (why := garbled(text))}
         if not cf.path.is_file():
-            cf.todo = [p["page"] for p in src.pages or []]
+            cf.todo = [p["page"] for p in src.pages or [] if p["page"] not in cf.merged]
             continue
         _check_cards(c, cf, validator, evidence_ids, item_ids, topic_ids, seen_ids, texts)
         c.errors += cf.errors
         if cf.stale:
-            c.warnings.append(f"{src.rel}: 카드를 쓴 뒤 원본이 바뀌었다. 카드를 다시 쓰고 hash를 {cf.hash}로 고친다")
+            cf.changed = changed_pages(page_hashes.get(src.rel), src)
+            which = "전부 다시 쓴다" if cf.changed is None else \
+                f"달라진 쪽은 {ranges(cf.changed) or '없다'} ({len(cf.changed)}쪽). 그 쪽의 카드만 다시 쓴다"
+            c.warnings.append(f"{src.rel}: 카드를 쓴 뒤 원본이 바뀌었다. {which}. 다 고쳤으면 hash를 {cf.hash}로 고친다")
         labels = cf.labels
         c.labels[src.stem] = labels
-        all_txt = src.extracted(course) / "all.txt"
-        page_texts = split_pages(all_txt.read_text(encoding="utf-8")) if cf.cards and not src.is_image and all_txt.is_file() else None
+        page_texts = raw_texts if cf.cards and raw_texts else None
         for card in cf.cards:
             # 손글씨 풀이(전사)는 글 추출에 잡히지 않으니 강의자료 카드만 본다. 원본과 견준 카드(대조 기록)는 뺀다
             checked, missing = unverified_facts(card, page_texts.get(card["page"], "")) \
                 if page_texts is not None and src.kind == "lecture" else (0, [])
             c.fact_tokens += checked
-            if card_digest(card) in audited:
+            if card_digest(card) in audited or card_digest(card, links=True) in audited:
+                c.fact_audited += len(missing)
                 missing = []
             evidence = [r for r in card.get("evidence", []) if split_ref(r)[0] in evidence_ids]
             solves = [r for r in card.get("solves", []) if split_ref(r)[0] in item_ids]
@@ -551,17 +625,24 @@ def collect(course: Path) -> Collected:
                   ["키워드", ", ".join(item.get("keywords", []))], ["토픽", ", ".join(topics_of.get(item["id"], []))]],
             raw={"source_file": source.get("file"), **item},
         ))
-    for hint in hints:
-        source = ev_sources.get(hint["source"], {"id": hint["source"]})
-        title = f"{_exam_head({**source, **({'exam': hint['exam']} if 'exam' in hint else {})})} 후기 ({hint['about']})"
+    for h in hints:
+        source = ev_sources.get(h["source"], {"id": h["source"]})
+        title = f"{_exam_head({**source, **({'exam': h['exam']} if 'exam' in h else {})})} 후기 ({h['about']})"
         c.docs.append(Doc(
-            id=hint["id"], kind="hint", file=Path(source["file"]).name if source.get("file") else source["id"], page=None,
-            title=title, line=one_line(hint["text"]), topics=topics_of.get(hint["id"], []),
-            fts=(title, " ".join(hint.get("keywords", [])), "", hint["text"], "", ""),
-            show=[["제목", title], ["언급", hint["text"]], ["비중", {"up": "올림", "down": "내림"}.get(hint.get("effect"), "")],
-                  ["키워드", ", ".join(hint.get("keywords", []))], ["토픽", ", ".join(topics_of.get(hint["id"], []))]],
-            raw=hint,
+            id=h["id"], kind="hint", file=Path(source["file"]).name if source.get("file") else source["id"], page=None,
+            title=title, line=one_line(h["text"]), topics=topics_of.get(h["id"], []),
+            fts=(title, " ".join(h.get("keywords", [])), "", h["text"], "", ""),
+            show=[["제목", title], ["언급", h["text"]], ["비중", {"up": "올림", "down": "내림"}.get(h.get("effect"), "")],
+                  ["키워드", ", ".join(h.get("keywords", []))], ["토픽", ", ".join(topics_of.get(h["id"], []))]],
+            raw=h,
         ))
+
+    # 다른 시험끼리 견준 재출제·변형 후보. 문항 카드에 "비슷한 다른 시험 문항"으로 보인다
+    c.repeats = find_repeats(c.evidence)
+    for p in c.repeats:
+        a = p["a"] + (f"#{p['part_a']}" if p["part_a"] else "")
+        b = p["b"] + (f"#{p['part_b']}" if p["part_b"] else "")
+        c.links += [(a, "repeat", p["b"], p["part_b"]), (b, "repeat", p["a"], p["part_a"])]
 
     # 문제 (기출 해설 포함)
     for qid, q in sorted(c.questions.items()):
@@ -604,6 +685,29 @@ def collect(course: Path) -> Collected:
     return c
 
 
+def changed_pages(snapshot: dict | None, src: Source) -> list[int] | None:
+    """카드를 쓸 때의 쪽 지문(snapshot)과 지금 추출한 쪽 지문을 견줘 달라진 쪽을 낸다. 견줄 수 없으면 None(전부 다시).
+    쪽이 끼어들거나 빠져 뒤가 밀리면 밀린 쪽이 모두 달라진 것으로 나온다."""
+    now = {p["page"]: p.get("hash") for p in src.pages or []}
+    if not snapshot or not isinstance(snapshot.get("pages"), dict) or not now or not all(now.values()):
+        return None
+    old = {int(k): v for k, v in snapshot["pages"].items()}
+    return sorted(page for page in set(old) | set(now) if old.get(page) != now.get(page))
+
+
+def _save_page_hashes(c: Collected) -> None:
+    """카드가 지금 원본에 맞는 파일(hash가 같은 파일)의 쪽 지문을 남긴다. 나중에 원본이 바뀌면 달라진 쪽만 알 수 있다."""
+    path = index_dir(c.course) / "pages.json"
+    data = _load(path, {}) or {}
+    before = json.dumps(data, sort_keys=True)
+    for cf in c.cardfiles:
+        pages = {str(p["page"]): p["hash"] for p in cf.source.pages or [] if p.get("hash")}
+        if cf.data and not cf.stale and cf.data.get("hash") == cf.hash and pages:
+            data[cf.source.rel] = {"hash": cf.hash, "pages": pages}
+    if json.dumps(data, sort_keys=True) != before:
+        path.write_text(json.dumps(data, ensure_ascii=False, indent=1) + "\n", encoding="utf-8")
+
+
 # ── 색인 만들기 ─────────────────────────────────────────────
 
 
@@ -614,7 +718,8 @@ def index_dir(course: Path) -> Path:
 def fingerprint(course: Path) -> str:
     """색인 재료의 지문. 달라지면 색인이 낡은 것이다."""
     work = course / "work"
-    paths = [work / name for name in ("exam_evidence.json", "topic_map.json", "course_profile.json", "weak_points.json", "solution_style.md")]
+    paths = [work / name for name in ("exam_evidence.json", "topic_map.json", "course_profile.json", "weak_points.json", "solution_style.md",
+                                      "scopes.json")]
     for pattern in ("input/lectures/*", "input/solutions/*", "work/extracted/*/*/index.json", "work/index/cards/*/*.json", "work/index/audit.json",
                     "questions/*.json", "work/summary/*.typ"):
         paths += sorted(course.glob(pattern))
@@ -667,7 +772,8 @@ def build(course: Path) -> Collected:
             con.execute("INSERT INTO meta VALUES ('trigram', ?)", (str(int(trigram)),))
     finally:
         con.close()
-    (course / "work" / "course_map.md").write_text(render_map(c), encoding="utf-8")
+    _save_page_hashes(c)
+    (course / "work" / "course_map.md").write_text(render_map(c, load_scope(course)), encoding="utf-8")
     counts = defaultdict(int)
     for doc in c.docs:
         counts[doc.kind] += 1
@@ -710,43 +816,64 @@ def _course(arg: Path) -> Path:
 # ── 과목 지도 (L0) ──────────────────────────────────────────
 
 
-def _outline(cf: CardFile, known: set[str]) -> list[str]:
-    """파일의 목차 줄. outline이 있으면 그것, 없으면 카드 제목을 이어 붙인다.
-    줄마다 그 쪽들의 내용을 물은 시험 단서 id를 붙인다 ("이 강의에서 시험에 나온 것"을 지도만으로 답할 수 있게)."""
+def outline_rows(cf: CardFile, known: set[str], scope: Scope | None = None) -> list[dict]:
+    """파일의 목차 줄: [{pages: PDF 쪽들, title, refs: 그 쪽들의 내용을 물은 시험 단서 참조}].
+    outline이 있으면 그것, 없으면 카드 제목을 이어 붙인다. 범위가 있으면 줄마다 범위 안의 쪽만 남긴다 (남는 쪽이 없는 줄은 뺀다)."""
     asked = defaultdict(list)  # 쪽 → 시험 단서 참조 (소문항 포함)
     for card in cf.cards:
         asked[card["page"]] += [r for r in card.get("evidence", []) if split_ref(r)[0] in known]
-    labels = cf.labels
-
-    def row(pages: list[int], title: str) -> str:
-        refs = [r for p in pages for r in asked.get(p, [])]
-        return f"p{labels.span(pages)} {title}" + (f" | 시험: {show_refs(refs, short=True)}" if refs else "")
-
     if cf.data and cf.data.get("outline"):
-        return [row(list(range(e["pages"][0], e["pages"][1] + 1)), e["title"]) for e in cf.data["outline"]]
-    runs: list[list] = []  # [제목, [쪽…]]
-    for card in sorted(cf.cards, key=lambda x: x["page"]):
-        label = re.sub(r"\s*\((cont\.?|continued|계속)\)\s*$", "", card["title"], flags=re.I)
-        if runs and runs[-1][0] == label:
-            runs[-1][1].append(card["page"])
-        else:
-            runs.append([label, [card["page"]]])
-    return [row(pages, one_line(label, 40)) for label, pages in runs]
+        spans = [(list(range(e["pages"][0], e["pages"][1] + 1)), e["title"]) for e in cf.data["outline"]]
+    else:
+        spans = []
+        for card in sorted(cf.cards, key=lambda x: x["page"]):
+            label = re.sub(r"\s*\((cont\.?|continued|계속)\)\s*$", "", card["title"], flags=re.I)
+            if spans and spans[-1][1] == label:
+                spans[-1][0].append(card["page"])
+            else:
+                spans.append(([card["page"]], label))
+        spans = [(pages, one_line(label, 40)) for pages, label in spans]
+    if scope is not None:
+        labels = cf.labels
+        spans = [([p for p in pages if scope.has(cf.source.path.name, p, labels.label(p))], title) for pages, title in spans]
+        spans = [(pages, title) for pages, title in spans if pages]
+    return [{"pages": pages, "title": title, "refs": list(dict.fromkeys(r for p in pages for r in asked.get(p, [])))} for pages, title in spans]
+
+
+def in_scope(cf: CardFile, pages, scope: Scope | None) -> bool:
+    if scope is None:
+        return True
+    labels = cf.labels
+    return any(scope.has(cf.source.path.name, p, labels.label(p)) for p in pages)
+
+
+def _outline(cf: CardFile, known: set[str], scope: Scope | None = None) -> list[str]:
+    """목차 줄을 글로. 줄마다 그 쪽들의 내용을 물은 시험 단서 id를 붙인다 ("이 강의에서 시험에 나온 것"을 지도만으로 답할 수 있게).
+    범위가 있으면 범위 안의 줄만."""
+    labels = cf.labels
+    return [f"p{labels.span(r['pages'])} {r['title']}" + (f" | 시험: {show_refs(r['refs'], short=True)}" if r["refs"] else "")
+            for r in outline_rows(cf, known, scope)]
 
 
 def _known_evidence(c: Collected) -> set[str]:
     return {x["id"] for key in ("items", "hints") for x in (c.evidence or {}).get(key, [])}
 
 
-def _file_block(cf: CardFile, known: set[str]) -> list[str]:
-    """지도에서 파일 하나가 차지하는 줄들: 머리 한 줄과 목차."""
+def _file_block(cf: CardFile, known: set[str], scope: Scope | None = None) -> list[str]:
+    """지도에서 파일 하나가 차지하는 줄들: 머리 한 줄과 목차. 범위 안의 줄이 하나도 없으면 빈 목록."""
+    rows = _outline(cf, known, scope)
+    if scope is not None and not rows and not in_scope(cf, [p["page"] for p in cf.source.pages or []] or [None], scope):
+        return []
     n = len(cf.source.pages or [])
     state = f"카드 {len(cf.cards)}장" if cf.cards else "카드 없음"
     if cf.cards and cf.todo:
         state += f", 카드 없는 쪽 {len(cf.todo)}"
     if any(str(card.get("printed", card["page"])) != str(card["page"]) for card in cf.cards):
         state += ", 찍힌 번호가 PDF 쪽과 다른 곳이 있다"
-    return [f"- {cf.source.stem} ({n}쪽, {state})"] + [f"  - {row}" for row in _outline(cf, known)]
+    carded = {card["page"] for card in cf.cards}
+    if set(cf.merged) - carded:
+        state += f", 증분 슬라이드의 앞 단계라 카드를 쓰지 않은 쪽 {len(set(cf.merged) - carded)}"
+    return [f"- {cf.source.stem} ({n}쪽, {state})"] + [f"  - {row}" for row in rows]
 
 
 def _item_line(item: dict) -> str:
@@ -782,13 +909,20 @@ def render_file(c: Collected, pattern: str) -> str | None:
     return "\n".join(lines)
 
 
-def render_map(c: Collected) -> str:
+def scope_hidden(c: Collected, scope: Scope | None) -> set[str]:
+    return hidden_ids(((d.id, d.kind, d.file, d.page, d.label) for d in c.docs), c.links, scope)
+
+
+def render_map(c: Collected, scope: Scope | None = None) -> str:
     name = c.profile.get("course") or c.course.name
+    hidden = scope_hidden(c, scope)
     lines = [f"# 과목 지도: {name}", "",
              "(xcram index / xcram map이 만든다. 직접 고치지 않는다. 자세한 내용은 xcram search → xcram card로 찾는다)",
              "(쪽 번호는 슬라이드에 찍힌 번호다. 근거에는 이 번호를 단다. `시험: id(b, e)`의 괄호는 그 문항의 소문항)", ""]
     if c.profile.get("scope"):
         lines += [f"범위: {c.profile['scope']}", ""]
+    if scope is not None:
+        lines += [scope_notice(scope, len(hidden)), ""]
 
     by_group = defaultdict(list)
     for cf in c.cardfiles:
@@ -799,7 +933,7 @@ def render_map(c: Collected) -> str:
     if not by_group["lectures"]:
         lines.append("- 없음 (input/lectures/)")
     for cf in by_group["lectures"]:
-        lines += _file_block(cf, known_evidence)
+        lines += _file_block(cf, known_evidence, scope)
     lines.append("")
 
     # 토픽
@@ -813,6 +947,11 @@ def render_map(c: Collected) -> str:
         lines.append("## 토픽 (출제 가능성 순: 등급 가중치 id: 제목 | 강의 쪽 | 시험 단서)")
         for t in sorted(c.topics, key=lambda t: -(t.get("weight") or 0)):
             none = PageLabels()
+            if scope is not None:
+                spots = [(lec["file"], pg) for lec in t.get("lectures", []) or [] if lec.get("file") for pg in lec.get("pages", [])] \
+                    or [(stem, pg) for stem, pages in pages_by_topic.get(t["id"], {}).items() for pg in pages]
+                if spots and not any(scope.has(f, pg, c.labels.get(Path(f).stem, none).label(pg)) for f, pg in spots):
+                    continue
             where = [f"{Path(lec['file']).stem} p{c.labels.get(Path(lec['file']).stem, none).span(lec.get('pages', []))}"
                      for lec in t.get("lectures", []) or [] if lec.get("file")]
             if not where:
@@ -844,18 +983,32 @@ def render_map(c: Collected) -> str:
             elif rel == "past":
                 explained[dst] = src
         for source in c.evidence["sources"]:
-            mine = [x for x in c.evidence["items"] if x["source"] == source["id"]]
+            every = [x for x in c.evidence["items"] if x["source"] == source["id"]]
+            mine = [x for x in every if x["id"] not in hidden]
             kind = {"exam_paper": "시험지", "review": "후기", "note": "메모"}[source["kind"]]
             lines.append(f"- {source['id']}: {_exam_head(source)} {kind}" + (f" ({source['file']})" if source.get("file") else "")
-                         + (f", 문항 {len(mine)}개" if mine else ""))
+                         + (f", 문항 {len(every)}개" if every else "") + (f" (범위 밖 {len(every) - len(mine)}개 가림)" if len(mine) < len(every) else ""))
             for item in mine:
                 extra = "".join([f" [교수 풀이 {', '.join(solved[item['id']])}]" if item["id"] in solved else "",
                                  f" [해설 {explained[item['id']]}]" if item["id"] in explained else ""])
                 lines.append(f"  - {_item_line(item)}{extra}")
-        if c.evidence["hints"]:
+        shown_hints = [h for h in c.evidence["hints"] if h["id"] not in hidden]
+        if shown_hints:
             lines.append("- 후기 언급")
-            for hint in c.evidence["hints"]:
-                lines.append(f"  - {hint['id']} [{hint['about']}] {one_line(hint['text'], 80)}")
+            for h in shown_hints:
+                lines.append(f"  - {h['id']} [{h['about']}] {one_line(h['text'], 80)}")
+        referenced = {s.get("file") for s in c.evidence["sources"]}
+        loose = [src.path.name for src in input_sources(c.course, ("exams",)) if src.rel not in referenced]
+        if loose:
+            lines.append(f"- 시험 단서에 아직 옮기지 않은 시험 파일: {', '.join(loose)} (input/exams/에 있는데 출처로 적힌 곳이 없다)")
+        if scope is not None:
+            lines.append("- (강의 쪽에 이어지지 않은 단서는 범위 안인지 알 수 없어 가리지 않았다)")
+        if c.repeats:
+            kinds = defaultdict(int)
+            for p in c.repeats:
+                kinds[p["kind"]] += 1
+            lines.append("- 다른 시험끼리 비슷한 문항(재출제·변형 후보) " + ", ".join(
+                f"{REPEAT_KO[k]} {n}쌍" for k, n in kinds.items()) + ": xcram repeats <과목 폴더>")
     lines.append("")
 
     # 교수 풀이
@@ -903,25 +1056,64 @@ def cmd_map(argv: list[str]) -> int:
     ap.add_argument("course", type=Path)
     ap.add_argument("--start", action="store_true", help="대화를 시작할 때: 풀이 스타일 프로파일, 학생 설정, 지난 대화 메모까지 찍는다")
     ap.add_argument("--file", help="이 파일의 목차와 그 내용을 물은 시험 단서만 (이름이나 glob: Lecture_6). 지도 전체를 다시 읽지 않아도 된다")
+    ap.add_argument("--scope", help="이 범위로 본다 (기본: xcram scope로 정해 둔 범위). all이면 범위 없이 전부")
+    ap.add_argument("--budget", type=int, metavar="줄", help="출력 줄 수의 상한. 넘으면 접고 몇 줄을 뺐는지 알린다")
+    ap.add_argument("--notes", type=int, default=NOTE_DAYS, metavar="N",
+                    help=f"--start: 지난 대화 메모를 최근 N일치만 찍는다 (기본 {NOTE_DAYS}. 0이면 전부). 파일은 그대로 둔다")
     opts = ap.parse_args(argv)
     course = _course(opts.course)
+    set_budget(opts.budget)
     if opts.file:
         text = render_file(collect(course), opts.file)
         if text is None:
-            names = ", ".join(s.path.name for s in input_sources(course))
-            sys.exit(f"오류  '{opts.file}'에 해당하는 강의자료·풀이 파일이 없다. 있는 파일: {names or '(없음)'}")
+            known = input_sources(course)
+            names = ", ".join(s.path.name for s in known)
+            sys.exit(f"오류  '{opts.file}'에 해당하는 강의자료·풀이 파일이 없다.{hint(opts.file, [s.stem for s in known])} 있는 파일: {names or '(없음)'}")
         out(text)
+        budget_note()
         return 0
-    if not is_fresh(course) or not (course / "work" / "course_map.md").is_file():
-        build(course)
-    out((course / "work" / "course_map.md").read_text(encoding="utf-8").rstrip())
+    if opts.scope is not None:
+        # 정해 둔 것과 다른 범위로 한 번 본다: 파일은 고치지 않고 그려서 찍기만 한다
+        out(render_map(collect(course), load_scope(course, opts.scope)).rstrip())
+    else:
+        if not is_fresh(course) or not (course / "work" / "course_map.md").is_file():
+            build(course)
+        out((course / "work" / "course_map.md").read_text(encoding="utf-8").rstrip())
     if opts.start:
         work = course / "work"
-        for label, path in (("풀이 스타일 프로파일", work / "solution_style.md"), ("학생 설정", work / "tutor_prefs.json"),
-                            ("지난 대화 메모", work / "tutor_notes.md")):
+        for label, path in (("풀이 스타일 프로파일", work / "solution_style.md"), ("학생 설정", work / "tutor_prefs.json")):
             out(f"\n--- {label} ({path.relative_to(course).as_posix()}) ---")
             out(path.read_text(encoding="utf-8").strip() if path.is_file() else "(아직 없다)")
+        path = work / "tutor_notes.md"
+        out(f"\n--- 지난 대화 메모 ({path.relative_to(course).as_posix()}) ---")
+        if path.is_file():
+            text, older = recent_notes(path.read_text(encoding="utf-8"), opts.notes)
+            out(text or "(아직 없다)")
+            if older:
+                out(f"(이보다 앞선 메모 {older}줄은 찍지 않았다. 필요하면 파일을 읽거나 --notes 0)")
+        else:
+            out("(아직 없다)")
+    budget_note()
     return 0
+
+
+NOTE_DAYS = 5  # map --start가 찍는 메모: 최근 며칠치 (날짜 제목 ## YYYY-MM-DD 단위)
+
+
+def recent_notes(text: str, days: int) -> tuple[str, int]:
+    """메모에서 최근 며칠치만 (찍을 글, 찍지 않은 줄 수). 날짜 제목(## 2026-12-18)으로 나눈다. 제목이 없으면 끝의 40줄."""
+    text = text.strip()
+    if days <= 0 or not text:
+        return text, 0
+    lines = text.splitlines()
+    heads = [i for i, ln in enumerate(lines) if re.match(r"#{1,3}\s*\d{4}-\d{2}-\d{2}", ln)]
+    if not heads:
+        keep = lines[-40:]
+        return "\n".join(keep), len(lines) - len(keep)
+    if len(heads) <= days:
+        return text, 0
+    start = heads[-days]
+    return "\n".join(lines[start:]), sum(1 for ln in lines[:start] if ln.strip())
 
 
 # ── index ───────────────────────────────────────────────────
@@ -936,16 +1128,29 @@ def _todo(course: Path, c: Collected, pattern: str | None) -> list[dict]:
         if not (cf.todo or cf.errors or cf.stale or not cf.cards):
             continue
         ext = src.extracted(course)
-        pages = cf.todo if not cf.stale else [p["page"] for p in src.pages or []]
+        existing = [p["page"] for p in src.pages or []]
+        if not cf.stale:
+            pages = cf.todo
+        elif cf.changed is not None:
+            # 달라진 쪽과, 원래 남아 있던 쪽만. 달라지지 않은 쪽의 카드는 그대로 쓴다
+            pages = sorted((set(cf.changed) | set(cf.todo)) & set(existing) - set(cf.merged))
+        else:
+            pages = [p for p in existing if p not in cf.merged]
         low = {p["page"] for p in src.pages or [] if p.get("low_text")}
+        finals = defaultdict(list)
+        for page, final in sorted(cf.merged.items()):
+            finals[final].append(page)
         rows.append({
             "source": src.rel, "kind": src.kind, "hash": cf.hash, "pages": len(src.pages or []),
             "card_file": cf.path.relative_to(course).as_posix(), "cards": len(cf.cards),
             "text": None if src.is_image or src.pages is None else (ext / "all.txt").relative_to(course).as_posix(),
             "images": src.rel if src.is_image else None if src.pages is None or src.path.suffix.lower() != ".pdf"
             else (ext / "pNNN.png").relative_to(course).as_posix(),
-            "todo": pages, "low_text": sorted(low & set(pages)),
-            "state": "errors" if cf.errors else "stale" if cf.stale else "missing" if not cf.cards else "partial",
+            "todo": pages, "low_text": sorted(low & set(pages)), "garbled": sorted(set(cf.garbled) & set(pages)),
+            "merged": [{"pages": ps, "into": final} for final, ps in sorted(finals.items())],
+            "removed": sorted(set(cf.changed or []) - set(existing)),
+            "state": "errors" if cf.errors else "changed" if cf.stale and cf.changed is not None else "stale" if cf.stale
+            else "missing" if not cf.cards else "partial",
         })
     return rows
 
@@ -960,12 +1165,30 @@ def cmd_index(argv: list[str]) -> int:
     ap.add_argument("--seed", type=int, help="--audit의 시드")
     ap.add_argument("--verdict", nargs="+", metavar="ID=판정[:메모]",
                     help="대조 결과를 work/index/audit.json에 적는다. 판정: ok 맞음 | flaw 흠 | wrong 틀림")
+    ap.add_argument("--pack", nargs="*", metavar="카드 id",
+                    help="대조할 묶음을 한 번에 찍는다: 카드, 원본 쪽의 글, 쪽 이미지 경로, 이어진 문항 원문. "
+                         "--audit N과 같이 주면 뽑힌 카드들을, 카드 id를 주면 그 카드들을")
     ap.add_argument("--json", action="store_true")
     opts = ap.parse_args(argv)
     course = _course(opts.course)
 
     if opts.audit:
         return _audit(course, opts)
+    if opts.pack is not None:
+        if not opts.pack:
+            sys.exit("오류  --pack에 카드 id를 주거나 --audit N과 같이 쓴다")
+        c = collect(course)
+        status = _pack(course, c, opts.pack)
+        # 본 때의 지문을 남긴다: 카드를 고친 뒤에 판정을 적어도 고치기 전의 카드에 대한 판정으로 남는다
+        current = {card["id"]: card for cf in c.cardfiles for card in cf.cards}
+        seen = [cid for cid in dict.fromkeys(opts.pack) if cid in current]
+        if seen:
+            audits = load_audits(course)
+            audits.append({"date": datetime.date.today().isoformat(), "seed": None,
+                           "cards": [{"id": cid, "digest": card_digest(current[cid]), "verdict": "", "note": ""} for cid in seen]})
+            _save_audits(course, audits)
+            _verdict_hint(course, seen[0])
+        return status
     if opts.verdict:
         return _verdict(course, opts)
     fresh = is_fresh(course) and not opts.force
@@ -980,6 +1203,7 @@ def cmd_index(argv: list[str]) -> int:
             out("카드를 쓸 파일이 없다.")
         for row in todo:
             why = {"errors": "카드 파일에 오류가 있다 (xcram index가 알려준다)", "stale": "원본이 바뀌었다: 전부 다시 쓴다",
+                   "changed": "원본이 바뀌었다: 달라진 쪽의 카드만 다시 쓰고 hash를 고친다 (나머지 카드는 그대로 쓴다)",
                    "missing": "카드 없음", "partial": f"카드 {row['cards']}장, 일부 쪽이 남았다"}[row["state"]]
             out(f"{row['source']}  ({row['pages']}쪽, hash {row['hash']})  {why}")
             out(f"    카드 파일   {row['card_file']}")
@@ -993,6 +1217,14 @@ def cmd_index(argv: list[str]) -> int:
                 out(f"    카드를 쓸 쪽 {len(row['todo'])}개: {ranges(row['todo'])}")
                 if row["low_text"]:
                     out(f"    그중 글이 적은 쪽(이미지로 볼 것): {ranges(row['low_text'])}")
+                if row["garbled"]:
+                    out(f"    그중 뽑힌 글이 깨진 쪽(수식·기호는 글을 믿지 말고 이미지로 볼 것): {ranges(row['garbled'])}")
+            if row["removed"]:
+                out(f"    없어진 쪽(카드를 지운다): {ranges(row['removed'])}")
+            if row["merged"]:
+                out("    증분 슬라이드로 묶은 쪽(앞 단계라 카드를 쓰지 않는다. 완성된 쪽에 쓴다): "
+                    + ", ".join(f"{ranges(m['pages'])} → {m['into']}" for m in row["merged"]))
+                out("      (앞 단계에만 있는 그림·내용이 있으면 그 쪽에도 카드를 쓴다. 쓰면 묶음에서 빠진다)")
         _exam_notice(course)
         return 0
 
@@ -1040,7 +1272,7 @@ def load_audits(course: Path) -> list[dict]:
 
 def audit_state(c: Collected) -> dict:
     """대조 기록을 지금 카드와 견준다. 카드마다 마지막 판정만 본다."""
-    current = {card["id"]: card_digest(card) for cf in c.cardfiles for card in cf.cards}
+    current = {card["id"]: card for cf in c.cardfiles for card in cf.cards}
     last: dict[str, dict] = {}
     for audit in load_audits(c.course):
         for row in audit["cards"]:
@@ -1049,7 +1281,7 @@ def audit_state(c: Collected) -> dict:
     state = {"total": len(current), "checked": len(last), "counts": {v: 0 for v in VERDICTS}, "unfixed": [], "changed": [],
              "date": max((r["date"] for r in last.values()), default=None)}
     for cid, row in last.items():
-        changed = row.get("digest") != current[cid]
+        changed = not same_card(current[cid], row.get("digest"))
         state["counts"][row["verdict"]] += 1
         if row["verdict"] == "wrong" and not changed:
             state["unfixed"].append(cid)  # 틀렸다고 해 놓고 아직 그대로인 카드
@@ -1077,7 +1309,9 @@ def facts_line(c: Collected) -> str:
     if not c.fact_tokens:
         return "사실 검사: 견줄 수치가 없다"
     missing = sum(len(doc.unverified) for doc in flagged)
-    line = f"사실 검사(기계): 카드의 수치 {c.fact_tokens}개 중 {c.fact_tokens - missing}개를 그 쪽의 글에서 찾음"
+    line = f"사실 검사(기계): 카드의 수치 {c.fact_tokens}개 중 {c.fact_tokens - missing - c.fact_audited}개를 그 쪽의 글에서 찾음"
+    if c.fact_audited:
+        line += f", {c.fact_audited}개는 글에 없지만 원본과 견준 기록이 있음"
     if flagged:
         line += (f". 못 찾은 것 {missing}개 (카드 {len(flagged)}장: {', '.join(doc.id for doc in flagged[:12])}"
                  + (" …" if len(flagged) > 12 else "") + "). 그림 안의 값이거나 잘못 옮긴 값이다")
@@ -1121,14 +1355,78 @@ def _audit(course: Path, opts) -> int:
         return 0
     out(f"대조할 카드 {len(rows)}장 (시드 {seed}). 카드를 쓰지 않은 에이전트가 원본 쪽과 견준다:")
     out("  요약이 쪽 내용과 맞는가 / facts의 수치·식·정의가 원문 그대로인가 / 그림 전사에 빠지거나 지어낸 것이 없는가 / printed가 슬라이드에 찍힌 번호인가")
+    if opts.pack is not None:
+        _pack(course, c, [row["id"] for row in rows])
+        _verdict_hint(course, rows[0]["id"])
+        return 0
     for row in rows:
         out(f"\n{row['id']}  {row['source']} {cf_where(row)}"
             + (f"   ← 글에서 확인 안 된 수치: {', '.join(unverified_of[row['id']])}" if row["id"] in unverified_of else ""))
         out(f'    카드    xcram card "{course.as_posix()}" "{row["id"]}"')
         out(f'    원본    xcram page "{course.as_posix()}" "{row["id"]}"' + (f"   이미지 {row['image']}" if row["image"] else ""))
-    out("\n다 견줬으면 판정을 적는다 (ok 맞음 | flaw 흠 | wrong 틀림. 메모는 무엇이 다른지):")
-    out(f'    xcram index "{course.as_posix()}" --verdict "{rows[0]["id"]}=ok" "<id>=flaw:그림 전사에 표의 3행이 빠짐" …')
+    out("\n(카드와 원본을 한 번에 보려면 --pack을 붙인다: xcram index <과목 폴더> --pack <카드 id> …)")
+    _verdict_hint(course, rows[0]["id"])
     return 0
+
+
+def _verdict_hint(course: Path, first_id: str) -> None:
+    out("\n다 견줬으면 판정을 적는다 (ok 맞음 | flaw 흠 | wrong 틀림. 메모는 무엇이 다른지):")
+    out(f'    xcram index "{course.as_posix()}" --verdict "{first_id}=ok" "<id>=flaw:그림 전사에 표의 3행이 빠짐" …')
+
+
+def _pack(course: Path, c: Collected, ids: list[str]) -> int:
+    """대조용 묶음: 카드, 원본 쪽의 글, 쪽 이미지 경로, 이어진 문항 원문을 나란히 찍는다 (card, page를 따로 부르지 않게)."""
+    by_id = {card["id"]: (cf, card) for cf in c.cardfiles for card in cf.cards}
+    docs = {d.id: d for d in c.docs}
+    items = {x["id"]: x for key in ("items", "hints") for x in (c.evidence or {}).get(key, [])}
+    status = 0
+    text_cache: dict[str, dict[int, str]] = {}
+    for cid in ids:
+        if cid not in by_id:
+            out(f"\n[{cid}] 그런 카드가 없다.{hint(cid, by_id)}")
+            status = 1
+            continue
+        cf, card = by_id[cid]
+        src, doc = cf.source, docs[cid]
+        texts = text_cache.setdefault(src.rel, src.texts(course))
+        text = texts.get(card["page"], "")
+        out(f"\n━━ {cid}  {src.rel} {cf.labels.where(card['page'])} ━━")
+        out("[카드]")
+        if "printed" in card:
+            out(f"printed: {card['printed']}")
+        for label, value in doc.show:
+            if not value or label in ("물은 시험 단서", "푸는 문항", "토픽"):
+                continue
+            if isinstance(value, list):
+                out(f"{label}:")
+                for v in value:
+                    out(f"  - {v}")
+            else:
+                out(f"{label}: {value}" if "\n" not in value else f"{label}:\n" + "\n".join("  " + ln for ln in value.splitlines()))
+        out(f"[원본 쪽의 글] (글자 {len(text)}자)")
+        out(text or "(뽑힌 글이 없다)")
+        image = src.path if src.is_image else src.extracted(course) / f"p{card['page']:03d}.png"
+        info = next((p for p in src.pages or [] if p["page"] == card["page"]), {})
+        why = (f"뽑힌 글이 깨져 있다({cf.garbled[card['page']]}): 이미지로 견준다" if card["page"] in cf.garbled
+               else "글이 적은 쪽: 이미지로 견준다" if info.get("low_text") or card.get("needs_original") or card.get("figure") or card.get("transcript")
+               else "글로 견주고, 그림·표·찍힌 쪽 번호는 이미지로 확인한다")
+        out(f"[쪽 이미지] {image if image.is_file() else '(없다)'}  ← {why}")
+        refs = [("물은 시험 단서", r) for r in card.get("evidence", [])] + [("푸는 문항", r) for r in card.get("solves", [])]
+        if refs:
+            out("[이어진 문항 원문] (이 쪽이 그 문항의 내용을 다루는지도 본다)")
+        for what, ref in refs:
+            base, part = split_ref(ref)
+            item = items.get(base)
+            if item is None:
+                out(f"- {ref}: 시험 단서에 없다")
+                continue
+            body = item.get("text", "")
+            if part and (picked := pick_part(body, part)):
+                body = "\n".join(x for x in picked if x)
+            out(f"- {what} {ref}:")
+            for line in body.splitlines():
+                out(f"    {line}")
+    return status
 
 
 def cf_where(row: dict) -> str:
@@ -1168,6 +1466,34 @@ def _verdict(course: Path, opts) -> int:
     return status
 
 
+def cmd_audit(argv: list[str]) -> int:
+    """xcram audit: 카드 대조를 한 명령으로 (xcram index의 --audit / --pack / --verdict와 같다)."""
+    ap = argparse.ArgumentParser(prog="xcram audit", description="카드를 원본과 견준다: 뽑기, 묶음 보기, 판정 적기")
+    ap.add_argument("course", type=Path)
+    ap.add_argument("n", nargs="?", type=int, help="뽑을 카드 수 (수치를 글에서 확인하지 못한 카드부터)")
+    ap.add_argument("--seed", type=int)
+    ap.add_argument("--pack", nargs="*", metavar="카드 id", help="카드·원본 쪽의 글·이미지 경로·이어진 문항 원문을 한 번에. id가 없으면 뽑힌 카드들")
+    ap.add_argument("--verdict", nargs="+", metavar="ID=판정[:메모]", help="판정을 적는다: ok 맞음 | flaw 흠 | wrong 틀림")
+    ap.add_argument("--json", action="store_true")
+    opts = ap.parse_args(argv)
+    rest = [str(opts.course)]
+    if opts.n:
+        rest += ["--audit", str(opts.n)] + (["--seed", str(opts.seed)] if opts.seed is not None else [])
+    if opts.pack is not None:
+        rest += ["--pack", *opts.pack]
+    if opts.verdict:
+        rest += ["--verdict", *opts.verdict]
+    if opts.json:
+        rest.append("--json")
+    if len(rest) == 1 or rest[1:] == ["--json"]:
+        c = collect(_course(opts.course))
+        out(facts_line(c))
+        out(audit_line(c))
+        out("뽑아서 보기: xcram audit <과목 폴더> 5 --pack   /   판정 적기: xcram audit <과목 폴더> --verdict <id>=ok …")
+        return 0
+    return cmd_index(rest)
+
+
 # ── search ──────────────────────────────────────────────────
 
 
@@ -1183,15 +1509,31 @@ def parse_query(query: str) -> list[str]:
     return terms
 
 
-def _variants(term: str) -> list[tuple[str, float]]:
-    """(찾을 꼴, 점수 배율). 한글 낱말 끝의 조사를 뗀 꼴도 낮은 배율로 찾는다."""
+def aliases_path(course: Path) -> Path:
+    return course / "work" / "aliases.json"
+
+
+def load_aliases(course: Path) -> list[list[str]]:
+    """같은 것을 가리키는 말의 묶음들 (work/aliases.json). 에이전트가 채우고, 검색이 질의어를 묶음의 다른 말로도 넓혀 찾는다."""
+    data = _load(aliases_path(course), {})
+    groups = data.get("groups", []) if isinstance(data, dict) else []
+    return [[str(x).strip() for x in g if str(x).strip()] for g in groups if isinstance(g, list)]
+
+
+def _variants(term: str, aliases: list[list[str]] = ()) -> list[tuple[str, float]]:
+    """(찾을 꼴, 점수 배율). 한글 낱말 끝의 조사를 뗀 꼴도 낮은 배율로 찾는다. 동의어 묶음에 든 말이면 묶음의 다른 말로도 찾는다."""
     found = [(term, 1.0)]
     if " " not in term and "\uac00" <= term[-1] <= "\ud7a3":
         for p in PARTICLES:
             if term.endswith(p) and len(term) - len(p) >= 2:
                 found.append((term[: -len(p)], 0.8))
                 break
-    return found
+    forms = {f for f, _ in found}
+    for group in aliases:
+        folded = [x.casefold() for x in group]
+        if forms & set(folded):
+            found += [(x, 0.9) for x in folded if x not in forms and len(x) >= 2]
+    return list(dict.fromkeys(found))
 
 
 def _saturate(tf: float) -> float:
@@ -1199,10 +1541,16 @@ def _saturate(tf: float) -> float:
 
 
 def search(course: Path, query: str, kinds: list[str] | None = None, topic: str | None = None,
-           file: str | None = None, k: int = 8) -> list[dict]:
+           file: str | None = None, k: int = 8, scope: Scope | None = None, terms: list[str] | None = None,
+           info: dict | None = None) -> list[dict]:
+    """색인에서 찾는다. scope: 범위 밖은 뺀다 / terms: 질의 대신 낱말 목록을 직접 준다 / info: 가린 건수 등을 채워 돌려준다."""
     con = open_db(course)
+    aliases = load_aliases(course)
     try:
         trigram = (con.execute("SELECT value FROM meta WHERE key='trigram'").fetchone() or ("0",))[0] == "1"
+        hidden = hidden_ids(con.execute("SELECT id, kind, file, page, label FROM docs").fetchall(),
+                            con.execute("SELECT src, rel, dst, part FROM links").fetchall(), scope)
+        hidden_rows = set()
         docs = {}
         for rowid, did, kind, fname, page, title, line, topics, needs, label in con.execute(
                 "SELECT rowid, id, kind, file, page, title, line, topics, needs_original, label FROM docs"):
@@ -1213,10 +1561,13 @@ def search(course: Path, query: str, kinds: list[str] | None = None, topic: str 
                 continue
             if file and not any(fnmatch.fnmatch(x.lower(), file.lower()) for x in (fname, Path(fname).stem)):
                 continue
+            if did in hidden:
+                hidden_rows.add(rowid)
+                continue
             docs[rowid] = {"id": did, "kind": kind, "file": fname, "page": page, "printed": label, "title": title, "line": line,
                            "topics": topics, "needs_original": bool(needs)}
         total = con.execute("SELECT count(*) FROM docs").fetchone()[0]
-        terms = parse_query(query)
+        terms = list(dict.fromkeys(t.casefold() for t in terms if len(t) >= 2)) if terms is not None else parse_query(query)
         cols = ", ".join(FIELDS)
         cache: dict[int, list[str]] = {}
         everything = False
@@ -1240,7 +1591,7 @@ def search(course: Path, query: str, kinds: list[str] | None = None, topic: str 
         scores, matched = defaultdict(float), defaultdict(set)
         for i, term in enumerate(terms):
             best: dict[int, float] = {}
-            for variant, scale in _variants(term):
+            for variant, scale in _variants(term, aliases):
                 if trigram and len(variant) >= 3:
                     phrase = '"' + variant.replace('"', '""') + '"'
                     rows = fields_of([r[0] for r in con.execute("SELECT rowid FROM fts WHERE fts MATCH ?", (phrase,))])
@@ -1260,11 +1611,14 @@ def search(course: Path, query: str, kinds: list[str] | None = None, topic: str 
                 matched[rowid].add(i)
     finally:
         con.close()
+    if info is not None:
+        info["hidden_hits"] = len(hidden_rows & set(scores))
+        info["hidden"] = len(hidden)
     results = []
     for rowid, score in scores.items():
         if rowid in docs:
             # 질의의 낱말을 많이 맞힌 문서를 위로
-            coverage = len(matched[rowid]) / len(terms)
+            coverage = len(matched[rowid]) / max(len(terms), 1)
             results.append({**docs[rowid], "score": round(score * (0.4 + 0.6 * coverage), 2),
                             "matched": [terms[i] for i in sorted(matched[rowid])]})
     results.sort(key=lambda r: (-r["score"], r["id"]))
@@ -1287,16 +1641,28 @@ def cmd_search(argv: list[str]) -> int:
     ap.add_argument("--topic", help="이 토픽 id가 달린 것만")
     ap.add_argument("--file", help="이 파일만 (이름이나 glob: 'Lecture_4*')")
     ap.add_argument("-k", type=int, default=8, help="돌려줄 행 수 (기본 8)")
+    ap.add_argument("--scope", help="이 범위로 본다 (기본: xcram scope로 정해 둔 범위). all이면 범위 없이 전부")
+    ap.add_argument("--first", action="store_true", help="낱말마다 강의자료에서 처음 나오는 쪽을 찾는다 (선행 개념이 어디서 시작하는지)")
     ap.add_argument("--json", action="store_true")
     opts = ap.parse_args(argv)
     course = _course(opts.course)
     query = " ".join(opts.query)
-    results = search(course, query, opts.kind, opts.topic, opts.file, opts.k)
+    if opts.first:
+        return _first_seen(course, query, opts.json)
+    scope, info = load_scope(course, opts.scope), {}
+    results = search(course, query, opts.kind, opts.topic, opts.file, opts.k, scope=scope, info=info)
     if opts.json:
         out(json.dumps(results, ensure_ascii=False, indent=2))
         return 0
+    if scope is not None and info["hidden_hits"]:
+        if not results:
+            out(f"범위 {scope.name} 안에는 결과가 없다. 범위 밖에 {info['hidden_hits']}건이 있다: 같은 명령에 --scope all을 붙여 다시 찾는다 "
+                "(그것으로 답할 때는 범위 밖이라고 밝힌다).")
+            return 0
+        out(f"(범위 {scope.name}: 이 질의에 맞는 범위 밖 {info['hidden_hits']}건을 가렸다. 전부 보려면 --scope all)")
     if not results:
-        out("결과 없음. 동의어를 한국어·영어로 넓히거나(예: 비트밴딩 bit-band alias) 낱말을 줄여 다시 찾는다.")
+        out("결과 없음. 동의어를 한국어·영어로 넓히거나(예: 비트밴딩 bit-band alias) 낱말을 줄여 다시 찾는다."
+            " 자주 쓰는 동의어는 xcram alias로 묶어 두면 검색이 알아서 넓힌다.")
         return 0
     width = max(len(r["id"]) for r in results)
     for r in results:
@@ -1306,11 +1672,44 @@ def cmd_search(argv: list[str]) -> int:
     return 0
 
 
+def natural_key(name: str) -> list:
+    """Lecture_2 < Lecture_10 이 되게 숫자를 수로 견준다."""
+    return [int(x) if x.isdigit() else x.lower() for x in re.split(r"(\d+)", name)]
+
+
+def _first_seen(course: Path, query: str, as_json: bool) -> int:
+    """낱말마다 강의자료에서 처음 나오는 쪽. 파일은 이름 순(숫자는 수로), 쪽은 앞에서부터."""
+    con = open_db(course)
+    aliases = load_aliases(course)
+    try:
+        rows = con.execute(f"SELECT d.id, d.file, d.page, d.label, d.title, {', '.join('f.' + x for x in FIELDS)} "
+                           "FROM docs d JOIN fts f ON f.rowid = d.rowid WHERE d.kind = 'lecture'").fetchall()
+    finally:
+        con.close()
+    rows.sort(key=lambda r: (natural_key(r[1]), r[2] or 0))
+    found = []
+    for term in parse_query(query):
+        forms = [v for v, _ in _variants(term, aliases)]
+        hit = next((r for r in rows if any(f in str(x or "").casefold() for x in r[5:] for f in forms)), None)
+        count = sum(1 for r in rows if any(f in str(x or "").casefold() for x in r[5:] for f in forms))
+        found.append({"term": term, "id": hit[0] if hit else None, "file": hit[1] if hit else None, "page": hit[2] if hit else None,
+                      "printed": hit[3] if hit else None, "title": hit[4] if hit else None, "cards": count})
+    if as_json:
+        out(json.dumps(found, ensure_ascii=False, indent=2))
+        return 0
+    for f in found:
+        if f["id"] is None:
+            out(f"{f['term']}: 강의 카드에 없다")
+        else:
+            out(f"{f['term']}: 처음 나오는 곳 {f['id']}  {f['file']}{_where(f['page'], f['printed'])}  {one_line(f['title'], 60)}  (모두 {f['cards']}장에 나온다)")
+    return 0
+
+
 # ── card ────────────────────────────────────────────────────
 
 LINK_LABEL = {
     "evidence": "이 내용을 다루는 강의 쪽", "solves": "교수 풀이", "past": "기출 해설", "modeled_on": "이 문항을 바탕으로 만든 문제",
-    "cites": "이 쪽을 근거로 한 문제",
+    "cites": "이 쪽을 근거로 한 문제", "repeat": "비슷한 다른 시험 문항 (재출제·변형 후보. 같은 것을 묻는지는 읽고 정한다)",
 }
 
 
@@ -1319,16 +1718,22 @@ def cmd_card(argv: list[str]) -> int:
     ap.add_argument("course", type=Path)
     ap.add_argument("ids", nargs="+", help="xcram search가 돌려준 id")
     ap.add_argument("--part", help="시험 문항의 소문항 하나만: 공통 발문과 그 소문항, 그 소문항에 이어진 것만 찍는다 (--part j)")
+    ap.add_argument("--budget", type=int, metavar="줄", help="출력 줄 수의 상한. 넘으면 접고 몇 줄을 뺐는지 알린다")
     ap.add_argument("--json", action="store_true")
     opts = ap.parse_args(argv)
     course = _course(opts.course)
     con = open_db(course)
+    scope = load_scope(course)
+    set_budget(None if opts.json else opts.budget)
     status, payload = 0, []
     try:
+        outside = hidden_ids(con.execute("SELECT id, kind, file, page, label FROM docs").fetchall(),
+                             con.execute("SELECT src, rel, dst, part FROM links").fetchall(), scope)
         for did in opts.ids:
             row = con.execute("SELECT id, kind, file, page, data, label FROM docs WHERE id = ?", (did,)).fetchone()
             if row is None:
-                near = [r[0] for r in con.execute("SELECT id FROM docs WHERE id LIKE ? ORDER BY id LIMIT 6", (f"%{did}%",))]
+                near = [r[0] for r in con.execute("SELECT id FROM docs WHERE id LIKE ? ORDER BY id LIMIT 6", (f"%{did}%",))] \
+                    or close(did, [r[0] for r in con.execute("SELECT id FROM docs")])
                 out(f"[{did}] 색인에 없다." + (f" 비슷한 id: {', '.join(near)}" if near else " xcram search로 id를 찾는다."))
                 status = 1
                 continue
@@ -1347,7 +1752,8 @@ def cmd_card(argv: list[str]) -> int:
                     note(f"({did}: 소문항 '{opts.part}'를 원문에서 찾지 못해 전체를 보여준다. 소문항은 줄머리의 표시로 찾는다: a. / (2) / ㄴ.)")
                 else:
                     stem, text = picked
-                    data["show"] = [[lab, (f"{stem}\n{text}" if stem else text) if lab == "원문" else val] for lab, val in data["show"]]
+                    data["show"] = [[lab, (f"{stem}\n{text}" if stem else text) if lab == "원문" else val] for lab, val in data["show"]
+                                    if lab != "키워드"]  # 키워드는 문항 전체의 것이라 소문항 하나에는 맞지 않는다
                     data["raw"] = {**data["raw"], "part": opts.part, "text": f"{stem}\n{text}" if stem else text}
                     # 이 소문항에 이어진 것과, 소문항을 적지 않은(문항 전체에 대한) 것만 남긴다
                     incoming = {rel: kept for rel, srcs in incoming.items()
@@ -1357,7 +1763,8 @@ def cmd_card(argv: list[str]) -> int:
                 payload.append({"id": did, "kind": kind, **({"printed": label} if label and page else {}), **data["raw"],
                                 "linked_from": {rel: [{"id": src, "parts": parts} for src, parts in srcs.items()] for rel, srcs in incoming.items()}})
                 continue
-            out(f"[{did}] {kind}" + (f" · {fname}" if fname else "") + _where(page, label) + part_note)
+            out(f"[{did}] {kind}" + (f" · {fname}" if fname else "") + _where(page, label) + part_note
+                + (f" · 범위({scope.name}) 밖" if did in outside else ""))
             for label, value in data["show"]:
                 if not value:
                     continue
@@ -1372,6 +1779,14 @@ def cmd_card(argv: list[str]) -> int:
                 else:
                     out(f"{label}: {value}")
             for rel, srcs in incoming.items():
+                if rel == "repeat":
+                    out(f"{LINK_LABEL[rel]}:")
+                    for src, parts in sorted(srcs.items()):
+                        other, other_part = split_ref(src)
+                        title = con.execute("SELECT title FROM docs WHERE id = ?", (other,)).fetchone()
+                        out(f"  - {other}" + (f" (소문항 {other_part})" if other_part else "")
+                            + (f" ↔ 이 문항의 소문항 {', '.join(parts)}" if parts else "") + (f"  {one_line(title[0], 60)}" if title else ""))
+                    continue
                 # 이어진 것이 무엇인지 제목까지 보여준다 (어느 것을 열지 고를 수 있게)
                 rows = con.execute(f"SELECT id, title, page, label FROM docs WHERE id IN ({','.join('?' * len(srcs))})", list(srcs)).fetchall()
                 titles = {r[0]: r[1] for r in rows}
@@ -1387,6 +1802,7 @@ def cmd_card(argv: list[str]) -> int:
         con.close()
     if opts.json:
         out(json.dumps(payload, ensure_ascii=False, indent=2))
+    budget_note()
     return status
 
 
@@ -1439,8 +1855,9 @@ def cmd_page(argv: list[str]) -> int:
             pages, as_pdf = [int(m.group(2))], True  # 카드 id의 쪽은 PDF의 쪽이다
     src = _find_source(course, name)
     if src is None:
-        names = ", ".join(s.path.name for s in input_sources(course, PAGE_GROUPS))
-        sys.exit(f"오류  '{name}'에 해당하는 입력 파일이 없다. 있는 파일: {names or '(없음)'}")
+        known = input_sources(course, PAGE_GROUPS)
+        names = ", ".join(s.path.name for s in known)
+        sys.exit(f"오류  '{name}'에 해당하는 입력 파일이 없다.{hint(name, [s.stem for s in known])} 있는 파일: {names or '(없음)'}")
     if src.pages is None:
         sys.exit(f"오류  {src.rel}: 아직 추출하지 않았다 (xcram extract <과목 폴더>)")
     if not pages:
@@ -1454,6 +1871,7 @@ def cmd_page(argv: list[str]) -> int:
     if not as_pdf:
         # 찍힌 번호 → PDF의 쪽
         pages = list(dict.fromkeys(p for n in pages for p in (labels.pdf_pages(str(n)) or [n])))
+    merged = overlay_groups(texts, info) if src.group == "lectures" else {}
     rows, status = [], 0
     for page in pages:
         if page not in info:
@@ -1462,17 +1880,22 @@ def cmd_page(argv: list[str]) -> int:
             continue
         image = src.path if src.is_image else src.extracted(course) / f"p{page:03d}.png"
         text = texts.get(page, "")
+        broken = garbled(text)
         rows.append({"file": src.rel, "page": page, "printed": labels.label(page), "chars": len(text), "text": text,
-                     "image": str(image) if image.is_file() else None,
-                     "look_at_image": bool(info[page].get("low_text") or src.group == "exams" or cards.get(page, {}).get("needs_original"))})
+                     "image": str(image) if image.is_file() else None, "garbled": broken, "merged_into": merged.get(page),
+                     "look_at_image": bool(broken or info[page].get("low_text") or src.group == "exams"
+                                           or cards.get(page, {}).get("needs_original"))})
     if opts.json:
         out(json.dumps(rows, ensure_ascii=False, indent=2))
         return status
     for row in rows:
         out(f"=== {src.rel}{_where(row['page'], row['printed'])} (글자 {row['chars']}자) ===")
         out(row["text"] or "(뽑힌 글이 없다)")
+        if row["merged_into"]:
+            out(f"(증분 슬라이드의 앞 단계다. 완성된 쪽은 PDF {row['merged_into']}쪽이고 카드도 그 쪽에 있다)")
         if row["image"]:
-            why = ("  ← 글만으로는 모자란 쪽이다. 이미지를 본다" if row["look_at_image"] else "  (그림·표·수식을 확인할 때만 본다)")
+            why = (f"  ← 뽑힌 글이 깨지거나 흩어져 있다({row['garbled']}). 수식·기호·표는 글을 믿지 말고 이미지를 본다" if row["garbled"]
+                   else "  ← 글만으로는 모자란 쪽이다. 이미지를 본다" if row["look_at_image"] else "  (그림·표·수식을 확인할 때만 본다)")
             out(f"쪽 이미지: {row['image']}{why}")
         out()
     if len(rows) > MAX_PAGES:
@@ -1531,7 +1954,12 @@ def cmd_weak(argv: list[str]) -> int:
             con.close()
         missing = [cid for cid in cards if cid not in found]
         if missing:
-            sys.exit(f"오류  카드가 없다: {', '.join(missing)}  (xcram search가 돌려준 강의 카드 id를 그대로 준다)")
+            con2 = open_db(course)
+            try:
+                known_cards = [r[0] for r in con2.execute("SELECT id FROM docs WHERE kind IN ('lecture', 'solution')")]
+            finally:
+                con2.close()
+            sys.exit(f"오류  카드가 없다: {', '.join(missing)}.{hint(missing[0], known_cards)}  (xcram search가 돌려준 강의 카드 id를 그대로 준다)")
         return found
 
     if opts.action == "add":
@@ -1550,11 +1978,13 @@ def cmd_weak(argv: list[str]) -> int:
     if opts.action == "seen":
         item = next((w for w in items if w.get("id") == opts.id), None)
         if item is None:
-            sys.exit(f"오류  {opts.id}가 없다. xcram weak <과목 폴더>로 id를 본다")
+            sys.exit(f"오류  {opts.id}가 없다.{hint(opts.id, [w.get('id', '') for w in items])} xcram weak <과목 폴더>로 id를 본다")
         check_cards(opts.card)
         item["seen"] = item.get("seen", 1) + 1
         item["last"] = today
         item.pop("resolved", None)  # 고쳐졌다던 실수를 또 했다: 다시 살린다
+        item["box"] = 1  # 복습 상자도 처음으로 (xcram review)
+        item.pop("due", None)
         if opts.card:
             item["cards"] = list(dict.fromkeys(item.get("cards", []) + opts.card))
         if opts.example:
@@ -1565,7 +1995,7 @@ def cmd_weak(argv: list[str]) -> int:
     if opts.action == "resolved":
         item = next((w for w in items if w.get("id") == opts.id), None)
         if item is None:
-            sys.exit(f"오류  {opts.id}가 없다. xcram weak <과목 폴더>로 id를 본다")
+            sys.exit(f"오류  {opts.id}가 없다.{hint(opts.id, [w.get('id', '') for w in items])} xcram weak <과목 폴더>로 id를 본다")
         item["resolved"] = today
         if opts.example:
             item.setdefault("examples", []).append(f"고쳐짐: {opts.example}")
@@ -1585,4 +2015,5 @@ def cmd_weak(argv: list[str]) -> int:
     return 0
 
 
-COMMANDS = {"index": cmd_index, "search": cmd_search, "card": cmd_card, "page": cmd_page, "map": cmd_map, "weak": cmd_weak}
+COMMANDS = {"index": cmd_index, "search": cmd_search, "card": cmd_card, "page": cmd_page, "map": cmd_map, "weak": cmd_weak,
+            "audit": cmd_audit}

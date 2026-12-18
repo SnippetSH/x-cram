@@ -5,6 +5,8 @@
 
 문제: 스키마, 파일 이름과 id 일치, 문제집이 가리키는 id의 존재, 그림 파일 존재, 객관식 정답 범위,
       아직 채우지 않은 칸(@@).
+문제집 점검(lint): 근거로 적은 강의 쪽이 실제로 있는지, 빈 해설·정답, 배점이 일부에만 있는지, 기출 번호 겹침,
+      토픽 지도의 가중치와 문제 수가 어긋나는 곳, 만든 문제가 기출 원문과 거의 같은지(복붙).
 시험 단서(work/exam_evidence.json): 스키마, id 중복, 출처 참조, 문제의 modeled_on 참조.
 기출(origin.kind past): 원문 문항을 가리키는지, 옮긴 글이 원문과 얼마나 같은지, 출처 표시가 맞는지.
 Typst 문법은 build.py가 문제별 컴파일로 본다. 문제가 아직 없는 과목도 검사할 수 있다.
@@ -22,6 +24,9 @@ from pathlib import Path
 
 from jsonschema import Draft202012Validator
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from textkit import grams, jaccard, norm  # noqa: E402
+
 SKILL = Path(__file__).resolve().parent.parent
 SCHEMA_DIR = SKILL / "schema"
 
@@ -35,6 +40,10 @@ PLACEHOLDER = "@@"
 # 기출을 옮긴 글(stem + choices)과 시험지 원문의 글자 유사도. 표기만 다르면 이보다 높다.
 PAST_SIMILARITY_ERROR = 0.75
 PAST_SIMILARITY_WARN = 0.9
+
+# 만든 문제의 발문·보기가 기출 원문과 이만큼 같으면 복붙으로 본다 (글자 묶음 유사도)
+COPY_WARN = 0.8
+COPY_WARN_VARIANT = 0.95  # 그 문항의 수치 변형으로 만든 문제는 수치만 다른 것이 정상이다: 거의 그대로일 때만
 
 
 @dataclass
@@ -193,7 +202,87 @@ def load_course(course_path: Path, set_name: str | None = None) -> Course:
     _load_evidence(course)
     _check_past(course)
     _check_topics(course)
+    _lint(course)
     return course
+
+
+def _lint(course: Course) -> None:
+    """문제집 점검. 모두 주의로 낸다 (빌드를 막지 않는다)."""
+    qs = course.questions
+    if not qs:
+        return
+    # 1. 근거로 적은 강의 쪽이 실제로 있는가
+    lec_dir = course.path / "input" / "lectures"
+    files = {p.name: p for p in lec_dir.glob("*") if p.is_file() and not p.name.startswith(".")} if lec_dir.is_dir() else {}
+    n_pages: dict[str, int | None] = {}
+    for qid, q in sorted(qs.items()):
+        for src in q["sources"]:
+            name = Path(src["file"]).name
+            if files and name not in files:
+                course.warnings.append(f"{qid}: 근거 {src['file']}이 input/lectures/에 없다 (있는 파일: {', '.join(sorted(files))})")
+                continue
+            if name not in n_pages:
+                try:
+                    idx = json.loads((course.path / "work" / "extracted" / "lectures" / Path(name).stem / "index.json").read_text(encoding="utf-8"))
+                    n_pages[name] = len(idx["pages"])
+                except (OSError, json.JSONDecodeError, KeyError, TypeError):
+                    n_pages[name] = None
+            if n_pages[name] is not None and src["page"] > n_pages[name]:
+                course.warnings.append(f"{qid}: 근거 {src['file']} {src['page']}쪽은 없다 (그 파일은 {n_pages[name]}쪽)")
+    # 2. 빈 해설·정답
+    for qid, q in sorted(qs.items()):
+        if not q["explanation"].strip():
+            course.warnings.append(f"{qid}: 해설이 비어 있다")
+        ans = q["answer"]
+        if not any(str(ans.get(k, "")).strip() for k in ("choice", "value", "text", "model")):
+            course.warnings.append(f"{qid}: 정답이 비어 있다")
+    # 3. 이 세트 안에서 배점이 일부에만 있는가, 기출 번호가 겹치는가
+    ordered = [qs[qid] for qid in course.ordered_ids if qid in qs]
+    with_points = [q for q in ordered if "points" in q]
+    if with_points and len(with_points) < len(ordered):
+        missing = [q["id"] for q in ordered if "points" not in q]
+        course.warnings.append(f"배점이 일부 문제에만 있다: 없는 문제 {', '.join(missing[:8])}" + (" …" if len(missing) > 8 else ""))
+    if course.workbook.get("numbering") == "original":
+        seen: dict[str, str] = {}
+        for q in ordered:
+            number = q["origin"].get("number")
+            if number and number in seen:
+                course.warnings.append(f"{q['id']}: 시험지 번호 {number}가 {seen[number]}와 겹친다 (numbering이 original인 세트)")
+            elif number:
+                seen[number] = q["id"]
+    # 4. 토픽 지도의 가중치와 문제 수 (기본 문제집의 만든 문제만 본다: 뽑은 세트와 기출 모음은 범위가 다르다)
+    try:
+        topics = json.loads((course.path / "work" / "topic_map.json").read_text(encoding="utf-8")).get("topics", [])
+    except (OSError, json.JSONDecodeError, AttributeError):
+        topics = []
+    made = [q for q in ordered if not is_past(q)]
+    if course.set_name is None and topics and len(made) >= 8:
+        count: dict[str, int] = {}
+        for q in made:
+            count[q["topic"]] = count.get(q["topic"], 0) + 1
+        for t in topics:
+            if not isinstance(t, dict) or "id" not in t:
+                continue
+            n, weight = count.get(t["id"], 0), t.get("weight") or 0
+            if t.get("grade") == "A" and n == 0:
+                course.warnings.append(f"토픽 {t['id']}: A등급(가중치 {weight:.2f})인데 이 문제집에 문제가 없다")
+            elif n >= 3 and weight and n / len(made) > 3 * weight:
+                course.warnings.append(f"토픽 {t['id']}: 가중치는 {weight:.2f}인데 문제 {n}개로 {n / len(made):.2f}를 차지한다")
+    # 5. 만든 문제가 기출 원문과 거의 같은가 (기출이면 past로 옮기고, 아니면 바꿔 낸다)
+    if course.evidence:
+        items = [(x, grams(norm(evidence_text(x)))) for x in course.evidence["items"] if x["fidelity"] == "full"]
+        for qid, q in sorted(qs.items()):
+            if is_past(q) or PLACEHOLDER in q["stem"]:
+                continue
+            mine = grams(norm("\n".join([q["stem"], *q.get("choices", [])])))
+            based = set(q["origin"].get("modeled_on", []))
+            for item, theirs in items:
+                ratio = jaccard(mine, theirs)
+                limit = COPY_WARN_VARIANT if item["id"] in based and q["origin"]["kind"] == "variant" else COPY_WARN
+                if ratio >= limit:
+                    course.warnings.append(
+                        f"{qid}: 발문·보기가 기출 원문({item['id']})과 거의 같다 (유사도 {ratio:.2f}). "
+                        "기출을 그대로 실으려면 기출 재조판(past)으로 옮기고, 예상 문제면 수치·조건·묻는 각도를 바꾼다")
 
 
 def _check_topics(course: Course) -> None:
@@ -419,7 +508,9 @@ def main() -> int:
     summary = evidence_summary(course)
     if summary:
         print(summary)
-    print(f"문제 {len(course.questions)}개, 오류 {len(course.errors)}개, 주의 {len(course.warnings)}개")
+    total = sum(course.questions[qid].get("points", 0) for qid in course.ordered_ids if qid in course.questions)
+    print(f"문제 {len(course.questions)}개" + (f" (이 문제집 {len(course.ordered_ids)}문제, 배점 합 {total:g})" if total else "")
+          + f", 오류 {len(course.errors)}개, 주의 {len(course.warnings)}개")
     return 1 if course.errors else 0
 
 

@@ -74,6 +74,31 @@ def _topics(course: Course) -> list[dict]:
     return topics
 
 
+def _scope(course: Course, name: str | None):
+    """(쓰는 범위, 범위 밖 문제 id, 범위 밖 토픽 id). 범위가 없으면 (None, 빈 집합, 빈 집합).
+    문제는 근거 쪽이 모두 범위 안이어야 안이다. 토픽은 강의 쪽이 적혀 있는데 하나도 범위 안이 아니면 밖이다."""
+    from scope import hidden_ids, load_scope
+
+    scope = load_scope(course.path, name)
+    if scope is None:
+        return None, set(), set()
+    from index import labels_by_stem, open_db
+
+    con = open_db(course.path)
+    try:
+        hidden = hidden_ids(con.execute("SELECT id, kind, file, page, label FROM docs").fetchall(),
+                            con.execute("SELECT src, rel, dst, part FROM links").fetchall(), scope)
+    finally:
+        con.close()
+    labels = labels_by_stem(course.path)
+    out_topics = set()
+    for t in _topics(course):
+        spots = [(str(lec.get("file", "")), pg) for lec in t.get("lectures") or [] for pg in lec.get("pages") or []]
+        if spots and not any(scope.has(f, pg, labels[Path(f).stem].label(pg) if Path(f).stem in labels else None) for f, pg in spots):
+            out_topics.add(t["id"])
+    return scope, hidden & set(course.questions), out_topics
+
+
 def _plain(text: str) -> str:
     """마크업을 걷어낸 글. 코드 블록은 뺀다."""
     text = re.sub(r"```.*?```", " ", text, flags=re.S)
@@ -92,8 +117,10 @@ def cmd_pool(argv: list[str]) -> int:
     ap = argparse.ArgumentParser(prog="xcram pool", description="문제 풀 현황")
     ap.add_argument("course", type=Path)
     ap.add_argument("--json", action="store_true", help="기계가 읽을 수 있는 꼴로 출력")
+    ap.add_argument("--scope", help="이 시험 범위로 본다 (기본: xcram scope로 정해 둔 범위). all이면 범위 없이 전부")
     opts = ap.parse_args(argv)
     course = _open(opts.course)
+    scope, q_out, t_out = _scope(course, opts.scope)
     states = verification_states(course)
     sets = _sets(course)
     by_topic = defaultdict(list)
@@ -110,11 +137,14 @@ def cmd_pool(argv: list[str]) -> int:
         print(json.dumps({
             "next_round": next_round,
             "next_id": next_id,
+            **({"scope": {"name": scope.name, "files": scope.describe(), "questions_outside": sorted(q_out), "topics_outside": sorted(t_out)}}
+               if scope else {}),
             "sets": {k: len(v) for k, v in sets.items()},
             "topics": [
                 {
                     "id": t["id"], "title": t.get("title", t["id"]), "grade": t.get("grade"), "weight": t.get("weight"),
                     "asked_as": t.get("asked_as", []),
+                    **({"in_scope": t["id"] not in t_out} if scope else {}),
                     "weak_points": [{k: w.get(k) for k in ("id", "what", "seen", "last", "cards", "found_by") if w.get(k) is not None}
                                     for w in weak.get(t["id"], [])],
                     "questions": [
@@ -124,6 +154,7 @@ def cmd_pool(argv: list[str]) -> int:
                             "variant_of": course.questions[qid].get("variant_of"), "verdict": states[qid]["verdict"],
                             "past": course.questions[qid]["origin"].get("label"),
                             "excerpt": _excerpt(course.questions[qid], 80),
+                            **({"in_scope": qid not in q_out} if scope else {}),
                         }
                         for qid in by_topic.get(t["id"], [])
                     ],
@@ -138,10 +169,14 @@ def cmd_pool(argv: list[str]) -> int:
     print(f"문제 {len(course.questions)}개 (검증 통과 {verified}개) · 회차 {', '.join(map(str, rounds)) or '없음'}"
           + (f" · 기출 {n_past}개" if n_past else ""))
     print("세트  " + " · ".join(f"{name} {len(ids)}문제" for name, ids in sets.items()))
-    print(f"다음 회차 {next_round} · 다음 문제 id {next_id}\n")
+    print(f"다음 회차 {next_round} · 다음 문제 id {next_id}")
+    if scope:
+        print(f"지금 보는 범위: {scope.name} ({scope.describe()}) · 범위 밖 토픽 {len(t_out)}개, 문제 {len(q_out)}개에 [범위 밖] 표시 · "
+              "새 회차는 범위 안의 토픽으로 낸다 · 전부 보려면 --scope all")
+    print()
     for t in _topics(course):
         ids = by_topic.get(t["id"], [])
-        head = f"{t.get('grade') or '-'} {t.get('weight', 0):.3f}  {t['id']}"
+        head = f"{t.get('grade') or '-'} {t.get('weight', 0):.3f}  {t['id']}" + ("  [범위 밖]" if t["id"] in t_out else "")
         if not ids:
             print(f"{head}  — 아직 문제 없음")
         else:
@@ -156,7 +191,8 @@ def cmd_pool(argv: list[str]) -> int:
             angle = q.get("angle") or f"(각도 미기록) {_excerpt(q)}"
             variant = f" ← {q['variant_of']}의 수치 변형" if "variant_of" in q else ""
             when = f"[{q['origin']['label']}]" if _round(q) is None else f"[{_round(q)}회]"
-            print(f"   {mark} {qid} {when} {q['type']:<5} {ORIGIN_KO[q['origin']['kind']]}  {angle}{variant}")
+            print(f"   {mark} {qid} {when} {q['type']:<5} {ORIGIN_KO[q['origin']['kind']]}  {angle}{variant}"
+                  + ("  [범위 밖]" if qid in q_out else ""))
     for w in stray:
         where = f", 강의 쪽 {', '.join(w['cards'])}" if w.get("cards") else ""
         print(f"! 약점 {w.get('id', '')} (토픽 '{w.get('topic')}'가 지도에 없다{where}, {w.get('seen', 1)}회): {w.get('what', '')}")
@@ -475,6 +511,7 @@ def cmd_draw(argv: list[str]) -> int:
     rng_args.add_argument("--topics", nargs="+", metavar="토픽", help="토픽 id (xcram pool 에 나온 것)")
     rng_args.add_argument("--rounds", nargs="+", type=int, metavar="회차", help="만든 회차 (기출은 회차가 없어 빠진다)")
     rng_args.add_argument("--origin", choices=("past", "made"), help="past: 기출만 / made: 만든 문제만 (없으면 둘 다)")
+    rng_args.add_argument("--scope", help="시험 범위 (xcram scope로 정한 이름). 주지 않으면 지금 쓰는 범위를 따른다. all이면 범위 없이 전부")
     opts = ap.parse_args(argv)
     if opts.count is not None and opts.count < 1:
         sys.exit("오류  --count 는 1 이상")
@@ -494,6 +531,12 @@ def cmd_draw(argv: list[str]) -> int:
     avoided = {q for s in opts.avoid for q in sets[s]}
 
     in_range, range_labels, partial = _range_filter(course, opts)
+    scope, q_out, _t_out = _scope(course, opts.scope)
+    if scope:
+        dropped = [qid for qid in in_range if qid in q_out]
+        in_range = [qid for qid in in_range if qid not in q_out]
+        range_labels.append(scope.name)
+        print(f"시험 범위 {scope.name} ({scope.describe()}): 범위 밖 문제 {len(dropped)}개를 뺐다 (전부에서 뽑으려면 --scope all)")
     usable = [qid for qid in in_range if opts.include_unverified or states[qid]["verdict"] == "verified"]
     if not usable:
         if range_labels and not in_range:

@@ -4,26 +4,41 @@
     xcram doctor                      설치 상태 점검 (typst, 글꼴, 스타일별로 쓰일 글꼴)
     xcram init <폴더> [--title 제목]   과목 폴더 뼈대 만들기
     xcram extract <과목 폴더>          입력 자료 → 쪽별 글과 이미지
-    xcram validate <과목 폴더>         스키마·참조 검사, 시험 단서 수준
+    xcram validate <과목 폴더>         스키마·참조 검사, 시험 단서 수준, 문제집 점검
     xcram figure <과목 폴더> [id ...]  그림 생성·규칙 검사·미리보기
     xcram build <과목 폴더> [--style workbook|csat|plain] [--all-styles] [--watch]
     xcram build <과목 폴더> --set <이름>   다른 세트(sets/<이름>.json)를 build/<이름>/ 에 뽑기
     xcram verify status|prepare|grade|recompute|record <과목 폴더> ...
     xcram pool <과목 폴더>             이미 낸 문제를 토픽·각도별로 보기, 다음 회차와 다음 문제 id
     xcram similar <과목 폴더> [id ...] 서로 비슷한 문제, 시험 단서와 비슷한 문제 찾기
-    xcram draw <과목 폴더> --count N [--seed S] [--avoid 세트 ...]   풀에서 뽑아 새 세트 만들기
+    xcram draw <과목 폴더> --count N [--seed S] [--avoid 세트 ...] [--scope 이름]   풀에서 뽑아 새 세트 만들기
     xcram past import|status|crop|compare <과목 폴더> ...   기출 재조판: 시험지 원문 문항 → 문제 풀, 그림 자르기, 원문 대조
     xcram styles                      고를 수 있는 문제지 스타일
     xcram fonts [과목 폴더]            글꼴 확인: 폴더에 든 글꼴 이름, 스타일별로 쓰일 글꼴
 
 찾아보기 (x-tutor 스킬이 쓴다. 한 번 읽어 글로 남긴 쪽 카드를 색인하고, 원본은 필요한 쪽만 연다):
 
-    xcram index <과목 폴더> [--todo] [--audit N] [--verdict ID=판정 ...]   카드·시험 단서·문제 색인, 카드를 쓸 파일과 쪽, 카드 대조 목록과 기록
-    xcram search <과목 폴더> "질의" [--kind K] [--topic T] [--file F] [-k 8]   색인에서 찾기 (짧은 행)
-    xcram card <과목 폴더> <id ...> [--part j]   카드 전체. 시험 문항·문제·요약 id도 된다. --part: 문항의 소문항 하나만
-    xcram page <과목 폴더> <파일 또는 카드 id> [쪽 ...] [--pdf]   원본 쪽의 글과 이미지 경로 (쪽은 슬라이드에 찍힌 번호)
-    xcram map <과목 폴더> [--start] [--file F]   과목 지도: 강의 목차, 토픽, 기출, 약점. --file: 파일 하나의 목차만
+    xcram index <과목 폴더> [--todo] [--audit N] [--pack] [--verdict ID=판정 ...]   카드·시험 단서·문제 색인, 카드를 쓸 파일과 쪽, 카드 대조
+    xcram search <과목 폴더> "질의" [--kind K] [--topic T] [--file F] [-k 8] [--scope S] [--first]   색인에서 찾기 (짧은 행). --first: 낱말이 처음 나오는 강의 쪽
+    xcram card <과목 폴더> <id ...> [--part j] [--budget 줄]   카드 전체. 시험 문항·문제·요약 id도 된다. --part: 문항의 소문항 하나만
+    xcram page <과목 폴더> <파일 또는 카드 id> [쪽 ...] [--pdf]   원본 쪽의 글과 이미지 경로 (쪽은 슬라이드에 찍힌 번호). 글이 깨진 쪽을 알린다
+    xcram map <과목 폴더> [--start] [--file F] [--scope S] [--budget 줄]   과목 지도: 강의 목차, 토픽, 기출, 약점. --file: 파일 하나의 목차만
     xcram weak <과목 폴더> [add|seen|resolved ...]   약점 기록
+
+기계가 세고 견주고 확인하는 것 (판정은 하지 않고 재료와 후보만 낸다):
+
+    xcram scope <과목 폴더> [set 이름 파일[:쪽] ... | use 이름|all | rm 이름]   시험 범위. 정해 두면 search, map, stats, pool, draw가 그 안에서만 본다
+    xcram stats <과목 폴더> [-k 20]            목차 줄마다 이어진 문항 수·연도·배점·후기 언급·약점, 한 번도 묻지 않은 곳
+    xcram repeats <과목 폴더>                  다른 시험끼리 비슷한 문항: 재출제, 수·이름만 바꾼 변형 후보
+    xcram link <과목 폴더> suggest [문항 id ...] | add|rm <카드 id> <문항 id[#소문항]> ...   강의 쪽 ↔ 시험 문항: 후보 보기, 잇기, 떼기
+    xcram audit <과목 폴더> [N] [--pack [카드 id ...]] [--verdict ID=판정 ...]   카드 대조: 뽑기, 카드·원본·이어진 문항을 한 번에 보기, 판정 적기
+    xcram cite <과목 폴더> "답변 글이나 근거들" | --file F | -   답에 단 근거(쪽, 문항, 소문항)가 실제로 있는지
+    xcram check <과목 폴더> [--all] [--strict] [--typst]   전체 점검: 카드·색인, 대조 기록, 연결, 문제·문제집, 시험 범위. 오류가 있으면 종료 코드 1
+    xcram alias <과목 폴더> [add 말 말 ... | rm 말]   동의어 묶음. 검색이 질의어를 묶음의 다른 말로도 찾는다
+    xcram result <과목 폴더> [add id=o|x ...]   풀이 결과 기록, 토픽별 정답률, 약점 후보
+    xcram review <과목 폴더> [--exam 날짜] [ok <약점 id>]   오늘 다시 볼 약점과 시험일까지의 일정 (Leitner)
+    xcram skeleton <과목 폴더> [시험 파일]      시험지 글에서 문항·소문항 경계와 배점을 끊은 뼈대
+    xcram figures <과목 폴더>                  같은 그림이 다른 자료에 또 나오는 곳
 
 "xcram"은 다음을 줄여 쓴 것이다 (SKILL은 이 스킬 폴더의 절대 경로):
 
@@ -197,8 +212,24 @@ def main() -> int:
         from pool import COMMANDS
 
         return COMMANDS[cmd](rest)
-    if cmd in ("index", "search", "card", "page", "map", "weak"):
+    if cmd in ("index", "search", "card", "page", "map", "weak", "audit"):
         from index import COMMANDS
+
+        return COMMANDS[cmd](rest)
+    if cmd in ("repeats", "stats", "link", "alias", "skeleton", "figures"):
+        from insight import COMMANDS
+
+        return COMMANDS[cmd](rest)
+    if cmd == "scope":
+        from scope import main as scope_main
+
+        return scope_main(rest)
+    if cmd in ("cite", "check"):
+        from checks import COMMANDS
+
+        return COMMANDS[cmd](rest)
+    if cmd in ("result", "review"):
+        from review import COMMANDS
 
         return COMMANDS[cmd](rest)
     if cmd == "past":

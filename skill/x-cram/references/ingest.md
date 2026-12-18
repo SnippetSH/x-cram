@@ -19,7 +19,9 @@ xcram extract <과목 폴더>
 ## 2. 시험 단서 → `work/exam_evidence.json`
 
 스키마: 스킬 폴더의 `schema/exam_evidence.schema.json`. 시험 자료가 하나도 없으면
-`{"sources": [], "items": [], "hints": []}`로 만든다. 꼴:
+`{"sources": [], "items": [], "hints": []}`로 만든다.
+글이 뽑히는 시험지(PDF)는 `xcram skeleton <과목 폴더>`가 문항 번호·쪽·배점·소문항 표시를 끊어 준다 (`--json`: `items`에 옮겨 붙일 꼴).
+글에서 번호만 보고 끊은 뼈대라 2단 시험지는 순서가 섞이고 그림·수식은 빠진다. 쪽 이미지와 견줘 원문을 맞춘 뒤에 쓴다. 꼴:
 
 ```json
 {

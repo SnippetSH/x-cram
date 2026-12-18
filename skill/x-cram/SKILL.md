@@ -33,15 +33,20 @@ PowerShell·cmd는 `<스킬 폴더>\xcram.cmd <명령> ...`. 실행 권한이 �
 | `xcram doctor` | 설치 점검: typst, 스타일별로 쓰일 글꼴 |
 | `xcram init <폴더>` | 과목 폴더 뼈대 만들기 |
 | `xcram extract <과목 폴더>` | 입력 자료 → 쪽별 글과 이미지 |
-| `xcram validate <과목 폴더>` | 스키마·참조 검사, 시험 단서 수준 |
+| `xcram validate <과목 폴더>` | 스키마·참조 검사, 시험 단서 수준, 문제집 점검(없는 근거 쪽, 빈 해설, 배점 누락, 토픽 가중치와 어긋나는 문제 수, 기출 원문과 거의 같은 문제) |
+| `xcram check <과목 폴더> [--typst]` | 과목 폴더 전체 점검을 한 번에: 카드·색인, 대조 기록, 연결, 문제·문제집(모든 세트), 시험 범위. 오류가 있으면 종료 코드 1. `--typst`는 조판까지 돌려 본다 |
 | `xcram figure <과목 폴더> [id]` | 그림 생성·규칙 검사·미리보기 |
 | `xcram build <과목 폴더> [--style S] [--all-styles] [--summary] [--set 이름]` | 문제편·해설편·요약집 PDF |
 | `xcram verify status\|prepare\|grade\|recompute\|record <과목 폴더> …` | 검증 |
 | `xcram pool <과목 폴더>` | 이미 낸 문제를 토픽·각도별로 보기, 다음 회차와 다음 문제 id |
 | `xcram similar <과목 폴더> [id]` | 서로 비슷한 문제, 시험 단서와 비슷한 문제 찾기. 언어가 다른 쌍은 읽고 판단할 후보로 보여준다 |
-| `xcram draw <과목 폴더> [--count N] [--lectures 파일…] [--topics 토픽…] [--rounds 회차…] [--origin past\|made]` | 풀에서 뽑아 새 세트 만들기. 범위를 주면 그 안에서만 |
+| `xcram draw <과목 폴더> [--count N] [--lectures 파일…] [--topics 토픽…] [--rounds 회차…] [--origin past\|made] [--scope 이름]` | 풀에서 뽑아 새 세트 만들기. 범위를 주면 그 안에서만 |
+| `xcram scope <과목 폴더> [set 이름 파일[:쪽] … \| use 이름\|all]` | 시험 범위를 파일과 쪽 구간으로 정해 둔다. 정해 두면 `pool`이 범위 밖을 표시하고 `draw`가 범위 안에서만 뽑는다 (한 번만 벗어나려면 `--scope all`) |
+| `xcram repeats <과목 폴더>` | 다른 시험끼리 비슷한 문항: 재출제, 수·이름만 바꾼 변형 후보 (시험 단서만 있으면 된다) |
+| `xcram skeleton <과목 폴더> [시험 파일]` | 시험지 글에서 문항 번호·쪽·배점·소문항 표시를 끊은 뼈대. 시험 단서를 쓰기 전에 본다 |
+| `xcram figures <과목 폴더>` | 같은 그림이 다른 자료에 또 나오는 곳 (강의 그림이 시험지에 실렸는지). 박힌 이미지는 잘 잡고, 선으로 그린 그림은 쪽의 그림 구성이 같을 때만 잡힌다 |
 | `xcram past import\|status\|crop\|compare <과목 폴더> …` | 기출 재조판: 시험지 원문 문항을 문제 풀로 옮기기(`--style`), 진행 상황, 시험지 그림 자르기, 원문과 나란히 대조 |
-| `xcram index\|search\|card\|page\|map\|weak <과목 폴더> …` | 자료 찾아보기와 약점 기록. 질문에 답하는 x-tutor 스킬이 쓴다 (이 스킬에서는 `xcram pool`이 약점을 보여주는 것만 쓴다) |
+| `xcram index\|search\|card\|page\|map\|weak\|stats\|link\|audit\|cite\|alias\|result\|review <과목 폴더> …` | 자료 찾아보기, 출제 집계, 약점·풀이 기록. 질문에 답하는 x-tutor 스킬이 쓴다 (이 스킬에서는 `xcram pool`이 약점을 보여주는 것만 쓴다. x-tutor로 카드를 만들어 둔 과목이면 `xcram stats`의 집계를 토픽 가중치의 재료로 쓸 수 있다) |
 | `xcram styles` | 고를 수 있는 문제지 스타일 |
 | `xcram fonts [과목 폴더]` | 글꼴 확인: 폴더에 든 글꼴 이름, 스타일별로 실제 쓰일 글꼴 |
 

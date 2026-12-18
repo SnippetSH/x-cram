@@ -24,6 +24,7 @@ xcram build <과목 폴더> --set 2      # sets/2.json → build/2/<과목>_mock
 xcram pool <과목 폴더>
 ```
 
+시험 범위를 정해 둔 과목이면(`xcram scope`) 첫머리에 범위가 나오고 범위 밖 토픽과 문제에 `[범위 밖]`이 붙는다: 새 회차는 범위 안의 토픽으로 낸다.
 토픽마다 이미 낸 문제의 유형과 **각도**(`angle`: 그 토픽을 어떤 식으로 물었는지)가 나온다.
 맨 위에 다음 회차 번호와 다음 문제 id가 있다. `--json`을 붙이면 `topic_map.json`의 `asked_as`
 (시험 단서가 물은 각도)도 같이 나온다.
@@ -121,6 +122,8 @@ xcram build <과목 폴더> --set draw2
 ### 범위 골라 뽑기
 
 "5~8주차에서만 20문제", "기말 범위만 모아서", "RC 회로 단원만"처럼 범위를 정하면 그 안의 문제만 쓴다.
+시험 범위가 파일의 일부 쪽까지면 이름을 붙여 정해 둔다: `xcram scope <과목 폴더> set mid lec05 lec06 lec07:1-30` (쪽은 슬라이드에 찍힌 번호).
+정해 둔 범위가 있으면 `draw`는 따로 말하지 않아도 그 안에서만 뽑고 뺀 문제 수를 알린다 (`--scope <이름>`으로 다른 범위, `--scope all`로 전부).
 
 ```bash
 xcram draw <과목 폴더> --lectures lec05.pdf lec06.pdf lec07.pdf lec08.pdf --count 20
