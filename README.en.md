@@ -1,11 +1,15 @@
-# x-cram
+# x-cram · x-tutor
 
 [한국어](README.md)
 
-An agent skill that turns your lecture materials and whatever you know about the exam (past exams, syllabus, or student notes) into a **study summary** and a **practice exam book**, both as PDFs.
-Works with agent-based AI tools such as Claude Code, Antigravity, and Codex.
+Two agent skills for exam prep. They work with agent-based AI tools such as Claude Code, Antigravity, and Codex.
 
-## Features
+- **x-cram** turns your lecture materials and whatever you know about the exam (past exams, syllabus, or student notes) into a **study summary** and a **practice exam book**, both as PDFs.
+- **x-tutor** reads the same materials once, indexes them, and **answers your questions** with the lecture file and page each answer came from. It also reviews your solutions and keeps track of what you get wrong.
+
+## x-cram
+
+### Features
 
 - **Summary:** condenses your lecture materials, focusing on what past exams actually covered.
 - **New problems:** studies the question types, wording, and point values of past exams, then writes **new problems** in the same style, with answers and explanations.
@@ -19,30 +23,12 @@ Works with agent-based AI tools such as Claude Code, Antigravity, and Codex.
 
 The book is written in the language of your request: ask in English and you get an English book, ask in Korean and you get a Korean one. To choose explicitly, say so: "make the practice book in Korean."
 
-Retypeset past exams are for personal study only. The exam author holds the copyright, so don't share the output.
+Retypeset past exams are for personal study only. The exam author holds the copyright. If you share output made from past exams, any resulting copyright infringement is your responsibility; this tool and its authors accept no liability for it.
 
-## Tutor (x-tutor)
-
-A second skill installed alongside x-cram. It **answers questions** from the materials in the same course folder.
-
-- **Read once, look up after:** it reads your lectures, past exams, and the professor's worked solutions a single time, writes a short card for every page, and indexes them. After that, each question is answered by searching the index and opening only the pages it needs, so large course folders and long conversations stay cheap.
-- **Cited answers:** every answer points to the lecture file and page it came from (the page number printed on the slide), and says so when something goes beyond the lecture materials.
-- **Match your professor's method:** put worked solutions, model answers, or grading rubrics in `input/solutions/`. The tutor notes the professor's notation and solution steps and follows them when explaining or reviewing.
-- **Feeds the next practice set:** mistakes the tutor confirms while reviewing your work are recorded, and x-cram gives those topics more problems in the next set.
-- **Stays local:** the index and all records are kept inside the course folder.
-
-| You ask | It does |
-|---|---|
-| "Explain the bit-band alias address calculation again" | Finds the pages and explains |
-| "How do I solve question 5 of the 2022 midterm?" | Finds the exam question and the professor's solution (if any) and walks through its steps |
-| (a photo or text of your solution) "Fix this the way my professor writes it" | Compares it with the professor's solutions: notation, steps, omissions, then shows a corrected version |
-| "Which parts of week 6 showed up on exams?" | Answers from the per-topic exam record |
-| "Summarize what I keep getting wrong" | Shows the recorded weak points |
-
-## Layouts
+### Layouts
 
 The same problems can be typeset in any of the three layouts below. You can switch layouts later without changing the problems.
-(Each image shows only the top of the first page. The samples are in Korean.)
+(Each image shows only the top of the first page.)
 
 **Two-column workbook** (`workbook`): looks like a typical exercise book, with topic headings and room to work. Every problem has its own ID, which makes it handy for everyday study.
 
@@ -56,7 +42,7 @@ The same problems can be typeset in any of the three layouts below. You can swit
 
 <img src="docs/images/style-plain-en.png" width="640" alt="Sample of the plain layout">
 
-## How it works
+### How it works
 
 Put your materials in a course folder and run the skill. The agent then works through the steps below.
 
@@ -82,6 +68,58 @@ The work is split between the agent and scripts:
 
 - **Agent:** understanding the course, summarizing, writing problems, checking sources. Quality depends on the model you use.
 - **Scripts:** extracting materials, checking formats, grading, recording verification results, typesetting. The results are the same no matter who runs them.
+
+## x-tutor
+
+A second skill installed alongside x-cram. It **answers questions** from the materials in the same course folder.
+
+### Features
+
+- **Read once, look up after:** it reads your lectures, past exams, and the professor's worked solutions a single time, writes a short card for every page, and indexes them. After that, each question is answered by searching the index and opening only the pages it needs, so large course folders and long conversations stay cheap.
+- **Cited answers:** every answer points to the lecture file and page it came from (the page number printed on the slide), and says so when something goes beyond the lecture materials.
+- **Match your professor's method:** put worked solutions, model answers, or grading rubrics in `input/solutions/`. The tutor notes the professor's notation and solution steps and follows them when explaining or reviewing.
+- **Feeds the next practice set:** mistakes the tutor confirms while reviewing your work are recorded, and x-cram gives those topics more problems in the next set.
+- **Checked by the tool, not by guesswork:** whether a cited page or exam question really exists, whether numbers on a card appear in the source text, whether a page's extracted text is garbled, and whether a similar question appeared in another year are all checked mechanically. The tool supplies counts and candidates; it does not predict what will be on the exam.
+- **Stays local:** the index and all records are kept inside the course folder.
+
+| You ask | It does |
+|---|---|
+| "Explain the bit-band alias address calculation again" | Finds the pages and explains |
+| "How do I solve question 5 of the 2022 midterm?" | Finds the exam question and the professor's solution (if any) and walks through its steps |
+| (a photo or text of your solution) "Fix this the way my professor writes it" | Compares it with the professor's solutions: notation, steps, omissions, then shows a corrected version |
+| "Which parts of week 6 showed up on exams?" | Answers from the per-topic exam record |
+| "Summarize what I keep getting wrong" | Shows the recorded weak points |
+| "What gets asked most?", "Has this question come up before?" | Counts linked exam questions and points per lecture section, and finds similar questions from other years (repeats and number-swapped variants) |
+| "The midterm covers up to page 20 of Lecture 4" | Records the scope and searches and answers within it |
+| "What should I review today?" | Works out when each weak point is due again (and fits the schedule to your exam date if you give one) |
+
+### Compared with reading the originals every time
+
+We compared x-tutor with an agent that has no index and opens the original PDFs to check every answer ("source check").
+Both got the same 40 questions in one continuous conversation about one course (5 lecture files, 202 pages, and 1 exam paper), with the same model (Claude Opus 5.5) and the same answering rules.
+
+| | x-tutor | Source check | x-tutor vs. source check |
+|---|---|---|---|
+| Context after 40 turns (tokens) | 177,869 | 199,702 | −10.9% |
+| Added per later question (tokens) | 2,680 | 3,544 | −24.4% |
+| Re-read (tokens, estimate) | 16.5M | 21.7M | −24.1% |
+| Total time | 594 s | 777 s | −23.5% |
+| Mean / median per answer | 14.9 s / 13.9 s | 19.4 s / 16.7 s | −23.5% / −16.5% |
+| Added by the first question (tokens) | 23,872 | 12,003 | +98.9% |
+| Tool calls | 94 | 131 | −28.2% |
+| Score (out of 400) | 396 | 388 | +8 points |
+
+x-tutor costs more on the first question because it reads the course map, and less on each question after that. Neither method gave a wrong answer or a wrong citation.
+
+What you don't get from reading the originals each time:
+
+- **It outlasts the conversation.** The index, weak points, results, and session notes stay in the course folder, so the next conversation picks up where you left off. Source check reads everything again each time.
+- **Lecture pages are linked to exam questions.** "Was this on an exam?" and "What from Lecture 6 was tested?" are answered without searching the originals again, and it counts how often each section was tested and finds similar questions from other years.
+- **Citations are checked by the tool.** Page numbers are the ones printed on the slides, and the tool checks mechanically that every cited page and exam question exists.
+- **Mistakes carry forward.** Errors confirmed while reviewing your work feed the review schedule and the topics x-cram gives more problems in the next set.
+- **It remembers the exam scope and your professor's method.** Tell it the scope once and it searches only within it; with worked solutions, it follows the professor's notation and steps.
+
+<sub>Each method was run only once, so this is not a guarantee that x-tutor is always faster or cheaper. The one-time cost of reading and indexing the materials is not in the table. "Re-read" is an estimate that assumes the whole conversation so far is read again on every tool call. Scoring was blind and used the same rubric, but the two methods were scored at different times, so a difference of about 2 points may be scoring noise.</sub>
 
 ## Installation
 
