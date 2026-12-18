@@ -25,15 +25,15 @@ The same problems can be typeset in any of the three layouts below. You can swit
 
 **Two-column workbook** (`workbook`): looks like a typical exercise book, with topic headings and room to work. Every problem has its own ID, which makes it handy for everyday study.
 
-<img src="docs/images/style-workbook.png" width="640" alt="Sample of the two-column workbook layout">
+<img src="docs/images/style-workbook-en.png" width="640" alt="Sample of the two-column workbook layout">
 
 **Mock exam** (`csat`): modeled on the test paper of the CSAT, Korea's national college entrance exam (similar in role to the SAT). It has a formal exam header, a center rule, and a serif typeface. Each column holds at most 3 problems (2 if they involve calculation, 1 if the calculation is long), leaving plenty of room to work. Best for timed practice.
 
-<img src="docs/images/style-csat.png" width="640" alt="Sample of the mock exam layout">
+<img src="docs/images/style-csat-en.png" width="640" alt="Sample of the mock exam layout">
 
 **Plain** (`plain`): just a title and the problems in order, much like an ordinary university exam.
 
-<img src="docs/images/style-plain.png" width="640" alt="Sample of the plain layout">
+<img src="docs/images/style-plain-en.png" width="640" alt="Sample of the plain layout">
 
 ## How it works
 
