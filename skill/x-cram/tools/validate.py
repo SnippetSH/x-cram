@@ -3,13 +3,16 @@
 
     xcram validate <과목 폴더>
 
-문제: 스키마, 파일 이름과 id 일치, 문제집이 가리키는 id의 존재, 그림 파일 존재, 객관식 정답 범위.
+문제: 스키마, 파일 이름과 id 일치, 문제집이 가리키는 id의 존재, 그림 파일 존재, 객관식 정답 범위,
+      아직 채우지 않은 칸(@@).
 시험 단서(work/exam_evidence.json): 스키마, id 중복, 출처 참조, 문제의 modeled_on 참조.
+기출(origin.kind past): 원문 문항을 가리키는지, 옮긴 글이 원문과 얼마나 같은지, 출처 표시가 맞는지.
 Typst 문법은 build.py가 문제별 컴파일로 본다. 문제가 아직 없는 과목도 검사할 수 있다.
 """
 
 from __future__ import annotations
 
+import difflib
 import hashlib
 import json
 import re
@@ -25,6 +28,13 @@ SCHEMA_DIR = SKILL / "schema"
 # 문제지에 찍히는 내용이 아니라 진행 상태·분류를 적는 필드. 해시에서 뺀다.
 # (검증 통과로 status가 바뀌거나 회차·각도 표시를 달아도 "내용이 바뀌었다"로 잡히지 않게)
 STATE_FIELDS = ("status", "rev", "flag_reason", "angle", "round", "variant_of", "work")
+
+# xcram past import 가 뼈대에 남기는 표시. 이것이 남아 있으면 빌드하지 않는다.
+PLACEHOLDER = "@@"
+
+# 기출을 옮긴 글(stem + choices)과 시험지 원문의 글자 유사도. 표기만 다르면 이보다 높다.
+PAST_SIMILARITY_ERROR = 0.75
+PAST_SIMILARITY_WARN = 0.9
 
 
 @dataclass
@@ -105,6 +115,32 @@ def content_hash(course_path: Path, q: dict) -> str:
     return h.hexdigest()[:16]
 
 
+def is_past(q: dict) -> bool:
+    return q["origin"]["kind"] == "past"
+
+
+def _bare(text: str) -> str:
+    """원문 대조용으로 표기 차이를 걷어낸 글: Typst 마크업, 보기 기호, 공백, 문장 부호를 뺀다."""
+    text = re.sub(r"```[A-Za-z]*", "", text)
+    text = re.sub(r"#(blank|h|v|linebreak|parbreak)(\([^)]*\))?", "", text)
+    text = re.sub(r"[①-⑩]|^\s*(\(?[A-Ja-j1-9]\)|[1-9]\.)\s", "", text, flags=re.M)
+    text = re.sub(r"[\s$`*_\\#\[\]{}()\"'.,:;~^|<>=+\-]+", "", text)
+    return text.lower()
+
+
+def evidence_text(item: dict) -> str:
+    return "\n".join([item["text"], *item.get("choices", [])])
+
+
+def past_similarity(q: dict, item: dict) -> float:
+    """기출 문제의 발문·보기가 시험지 원문과 얼마나 같은지 (0–1)."""
+    ours = "\n".join([q["stem"], *q.get("choices", [])])
+    a, b = _bare(ours), _bare(evidence_text(item))
+    if not a or not b:
+        return 0.0
+    return difflib.SequenceMatcher(None, a, b, autojunk=False).ratio()
+
+
 def set_path(course_path: Path, set_name: str | None) -> Path:
     """세트(문제집 구성) 파일의 경로. 이름이 없으면 기본 세트인 workbook.json."""
     return course_path / "workbook.json" if not set_name else course_path / "sets" / f"{set_name}.json"
@@ -125,7 +161,8 @@ def load_course(course_path: Path, set_name: str | None = None) -> Course:
     wb_label = wb_path.relative_to(course_path).as_posix()
     question_files = sorted((course_path / "questions").glob("*.json"))
     if not wb_path.is_file():
-        if question_files or set_name:  # 문제가 아직 없는 단계에서는 문제집도 없는 게 정상
+        # 문제가 아직 없는 단계, 또는 기출만 옮겨 다른 세트(sets/)만 있는 과목에서는 기본 세트가 없는 게 정상
+        if set_name or (question_files and not set_names(course_path)):
             course.errors.append(f"{wb_label}이 없다")
     else:
         wb = _load_json(wb_path, course)
@@ -154,7 +191,24 @@ def load_course(course_path: Path, set_name: str | None = None) -> Course:
 
     _check_workbook(course)
     _load_evidence(course)
+    _check_past(course)
+    _check_topics(course)
     return course
+
+
+def _check_topics(course: Course) -> None:
+    """토픽 지도가 있으면 문제의 topic이 지도에 있는지."""
+    path = course.path / "work" / "topic_map.json"
+    if not path.is_file():
+        return
+    try:
+        known = {t["id"] for t in json.loads(path.read_text(encoding="utf-8")).get("topics", [])}
+    except (OSError, json.JSONDecodeError, KeyError, TypeError):
+        course.warnings.append("work/topic_map.json을 읽을 수 없다")
+        return
+    for qid, q in sorted(course.questions.items()):
+        if PLACEHOLDER not in q["topic"] and q["topic"] not in known:
+            course.warnings.append(f"{qid}: topic '{q['topic']}'가 work/topic_map.json에 없다")
 
 
 def _tilde_outside_code(text: str) -> bool:
@@ -217,6 +271,54 @@ def _load_evidence(course: Course) -> None:
                 course.errors.append(f"{qid}: origin.modeled_on의 '{ref}'가 exam_evidence.json에 없다")
 
 
+def _check_past(course: Course) -> None:
+    """기출 문제: 원문 문항 하나를 가리키는지, 옮긴 글이 원문과 같은지, 출처 표시가 맞는지."""
+    past = {qid: q for qid, q in sorted(course.questions.items()) if is_past(q)}
+    if not past:
+        return
+    if course.evidence is None:
+        if not any("exam_evidence.json" in e for e in course.errors):
+            course.errors.append("기출 문제가 있는데 work/exam_evidence.json이 없다")
+        return
+    items = {x["id"]: x for x in course.evidence["items"]}
+    taken: dict[str, str] = {}
+    for qid, q in past.items():
+        ref = q["origin"]["modeled_on"][0]
+        item = items.get(ref)
+        if item is None:
+            continue  # 없는 단서는 _load_evidence가 이미 알렸다
+        if item["fidelity"] != "full":
+            course.errors.append(f"{qid}: 기출(past)은 시험지 원문 문항만 옮긴다. '{ref}'는 기억으로 옮긴 단서다 (reconstructed로 만든다)")
+            continue
+        if ref in taken:
+            course.errors.append(f"{qid}: '{ref}'는 이미 {taken[ref]}로 옮겼다")
+        taken.setdefault(ref, qid)
+        if "number" in item and q["origin"]["number"] != item["number"]:
+            course.warnings.append(f"{qid}: origin.number '{q['origin']['number']}'가 시험지 번호 '{item['number']}'와 다르다")
+        ev_status = (item.get("answer") or {}).get("status", "none")
+        if q["origin"]["answer_from"] == "given" and ev_status != "given":
+            course.warnings.append(f"{qid}: answer_from이 given(시험지 정답)인데 단서 {ref}에는 시험지 정답이 없다 (status {ev_status})")
+        elif ev_status == "given" and q["origin"]["answer_from"] != "given":
+            course.warnings.append(f"{qid}: 단서 {ref}에 시험지 정답이 있는데 answer_from이 {q['origin']['answer_from']}이다")
+        if q["origin"].get("no_lecture_source") and q["sources"]:
+            course.warnings.append(f"{qid}: origin.no_lecture_source가 true인데 sources가 있다. 둘 중 하나를 고친다")
+        if q["origin"]["answer_from"] == "unknown":
+            course.warnings.append(f"{qid}: 정답 미확정(answer_from unknown). 강의자료로 풀었으면 inferred로 바꾼다")
+        if "points" in item and q.get("points") != item["points"]:
+            course.warnings.append(f"{qid}: 배점 {q.get('points')}이 시험지 배점 {item['points']:g}와 다르다")
+        if any(PLACEHOLDER in text for text in [q["stem"], *q.get("choices", [])]):
+            continue  # 발문·보기를 아직 채우는 중이면 원문 대조는 미룬다
+        ratio = past_similarity(q, item)
+        if ratio < PAST_SIMILARITY_ERROR:
+            course.errors.append(
+                f"{qid}: 발문·보기가 시험지 원문({ref})과 많이 다르다 (유사도 {ratio:.2f}). 기출은 문장을 바꾸지 않는다"
+            )
+        elif ratio < PAST_SIMILARITY_WARN:
+            course.warnings.append(
+                f"{qid}: 발문·보기가 시험지 원문({ref})과 조금 다르다 (유사도 {ratio:.2f}). 표기 차이가 아니면 원문대로 되돌린다"
+            )
+
+
 def evidence_summary(course: Course) -> str | None:
     ev = course.evidence
     if ev is None:
@@ -247,15 +349,24 @@ def _check_question(course: Course, q: dict) -> None:
                 course.errors.append(f"{qid}: 정답 {c}번이 보기 개수({len(q['choices'])})를 넘는다")
     if "variant_of" in q and not (course.path / "questions" / f"{q['variant_of']}.json").is_file():
         course.errors.append(f"{qid}: variant_of가 가리키는 {q['variant_of']}가 없다")
-    if "rubric" in q:
+    if "rubric" in q and "points" in q:
         total = sum(r["points"] for r in q["rubric"])
         if abs(total - q["points"]) > 1e-9:
             course.warnings.append(f"{qid}: 채점 기준 합계({total:g})가 배점({q['points']:g})과 다르다")
     for name, text in markup_fields(q):
         if _tilde_outside_code(text):
             course.warnings.append(f"{qid}: {name}의 ~는 공백으로 찍힌다. 물결표는 \\~, 범위는 –(en dash)로 쓴다")
+    alts = [(f"figures[{i}].alt", f["alt"]) for i, f in enumerate(q.get("figures", []))]
+    blanks = [name for name, text in [("topic", q["topic"]), ("angle", q.get("angle", "")), *markup_fields(q), *alts]
+              if PLACEHOLDER in text]
+    if blanks:
+        course.errors.append(f"{qid}: 아직 채우지 않은 칸({PLACEHOLDER}): {', '.join(blanks)}")
     if course.workbook.get("lang") == "en":
+        # 기출의 발문·보기는 시험지 언어 그대로다. 해설·모범답안·채점 기준은 문제집 언어로 쓴다.
+        skip = ("stem", "choices[") if is_past(q) else ()
         for name, text in markup_fields(q):
+            if skip and name.startswith(skip):
+                continue
             if any("\uac00" <= ch <= "\ud7a3" for ch in text):
                 course.warnings.append(f"{qid}: 문제집 언어가 en인데 {name}에 한글이 있다")
                 break

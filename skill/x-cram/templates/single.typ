@@ -14,11 +14,12 @@
 // 문제집에 들어 있으면 그 번호를, 아니면 "–"를 쓴다.
 #let found = entries(wb).filter(e => e.q.id == qid)
 #let number = if found.len() > 0 { found.first().number } else { "–" }
+#let tag = if found.len() > 0 { found.first().tag }
 
 #set page(width: column-width + 12mm, height: auto, margin: 6mm)
 #show: base-text.with(font)
 
-#question(q, number)
+#question(q, number, tag: tag)
 #if sys.inputs.at("part", default: "both") == "both" {
   line(length: 100%, stroke: (dash: "dashed", thickness: 0.5pt, paint: luma(50%)))
   v(0.6em)

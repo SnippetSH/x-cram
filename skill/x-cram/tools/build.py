@@ -3,13 +3,19 @@
 
     xcram build <과목 폴더>                 # 한 번 빌드 (workbook.json의 style로)
     xcram build <과목 폴더> --style csat    # 이번만 다른 스타일로
-    xcram build <과목 폴더> --all-styles    # 세 스타일 모두 따로 뽑기 (workbook-<스타일>.pdf)
+    xcram build <과목 폴더> --all-styles    # 세 스타일 모두 따로 뽑기
     xcram build <과목 폴더> --set 2         # 다른 세트(sets/2.json)를 build/2/ 에 뽑는다
     xcram build <과목 폴더> --summary       # 요약집만 (문제를 만들기 전에도 된다)
     xcram build <과목 폴더> --watch         # 빌드 후 문제편을 계속 지켜보며 갱신
     xcram build <과목 폴더> --force         # 캐시를 무시하고 모든 문제를 다시 검사
 
 스타일: workbook(2단 문제집) / csat(모의고사 형식) / plain(1단 나열)
+
+파일 이름: <과목>_<세트>_<스타일>_problems.pdf, ..._solutions.pdf, 요약집은 <과목>_summary.pdf
+  과목   course_profile.json의 slug (영문 소문자·숫자·하이픈). 없으면 과목 폴더 이름이 영문이면 그것, 아니면 xcram
+  세트   workbook.json → mock1 (기출만 들어 있으면 past-all), sets/2.json → mock2 (이름이 숫자인 세트는 회차),
+         나머지는 세트 이름 그대로
+         (past-2022-2-mid, past-all, draw1, week5-8)
 
 순서:
   1. 스키마·참조 검사, 그림 생성·검사
@@ -25,6 +31,7 @@ import argparse
 import hashlib
 import json
 import os
+import re
 import sys
 import tempfile
 import time
@@ -38,7 +45,42 @@ from typst_env import STYLES, TEMPLATES, common_args, pick_font, require_typst, 
 from validate import content_hash, evidence_summary, load_course, markup_fields, summary_warnings  # noqa: E402
 from verify import settle, verification_states  # noqa: E402
 
-MODES = {"exam": "workbook", "solutions": "solutions"}
+MODES = {"exam": "problems", "solutions": "solutions"}
+LEGACY_PDFS = ("workbook.pdf", "solutions.pdf", "summary.pdf", "workbook-*.pdf", "solutions-*.pdf")
+
+
+def _slugify(text: str) -> str:
+    return re.sub(r"[^a-z0-9]+", "-", text.lower()).strip("-")
+
+
+def course_slug(course_path: Path) -> str:
+    """파일 이름에 쓰는 과목 이름. course_profile.json의 slug, 없으면 영문 폴더 이름, 그것도 아니면 xcram."""
+    profile = load_json(course_path / "work" / "course_profile.json", {})
+    slug = _slugify(str(profile.get("slug") or ""))
+    if slug:
+        return slug
+    if course_path.name.isascii():
+        slug = _slugify(course_path.name)
+    return slug or "xcram"
+
+
+def set_label(course_path: Path, set_name: str | None) -> str:
+    """파일 이름에 쓰는 세트 이름. 기본 세트와 이름이 숫자인 세트는 예상 문제 회차(mockN)다.
+    예전 방식으로 기본 세트를 기출 모음으로 쓰는 과목(문제가 모두 기출)은 past-all."""
+    if set_name:
+        return f"mock{int(set_name)}" if set_name.isdigit() else set_name
+    wb = load_json(course_path / "workbook.json", {})
+    ids = [q for sec in wb.get("sections", []) for q in sec.get("questions", [])]
+    kinds = {load_json(course_path / "questions" / f"{q}.json", {}).get("origin", {}).get("kind") for q in ids}
+    return "past-all" if kinds == {"past"} else "mock1"
+
+
+def pdf_name(course_path: Path, set_name: str | None, style: str, part: str) -> str:
+    return f"{course_slug(course_path)}_{set_label(course_path, set_name)}_{style}_{part}.pdf"
+
+
+def summary_name(course_path: Path) -> str:
+    return f"{course_slug(course_path)}_summary.pdf"
 PREVIEW_PPI = "160"
 
 
@@ -77,12 +119,12 @@ def write_json(path: Path, data) -> None:
     path.write_text(json.dumps(data, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
 
 
-def compile_books(course_path: Path, workbook: dict, lang: str, style: str, templates: Path, out_dir: Path, set_name: str | None, suffix: str = "") -> str | None:
+def compile_books(course_path: Path, workbook: dict, lang: str, style: str, templates: Path, out_dir: Path, set_name: str | None) -> str | None:
     """문제편과 해설편을 한 스타일로 컴파일한다. 실패하면 오류 메시지를 돌려준다."""
     font = pick_font(workbook, style, course_path)
     base = common_args(course_path, font, lang, style, set_name)
-    for mode, stem in MODES.items():
-        out = out_dir / f"{stem}{suffix}.pdf"
+    for mode, part in MODES.items():
+        out = out_dir / pdf_name(course_path, set_name, style, part)
         r = typst(course_path, "compile", *base, "--input", f"mode={mode}", str(templates / "workbook.typ"), str(out))
         if r.returncode != 0:
             return f"{out.name} 컴파일 실패 (스타일 {style})\n{r.stderr.strip()}"
@@ -92,7 +134,7 @@ def compile_books(course_path: Path, workbook: dict, lang: str, style: str, temp
 
 
 def compile_summary(course_path: Path, workbook: dict, base: list[str], templates: Path) -> tuple[bool, str | None]:
-    """work/summary/*.typ 을 이름순으로 이어 붙여 summary.pdf를 만든다. (만들었는지, 오류)를 돌려준다."""
+    """work/summary/*.typ 을 이름순으로 이어 붙여 요약집(<과목>_summary.pdf)을 만든다. (만들었는지, 오류)를 돌려준다."""
     topic_files = sorted(p.name for p in (course_path / "work" / "summary").glob("*.typ"))
     if not topic_files:
         return False, None
@@ -101,10 +143,10 @@ def compile_summary(course_path: Path, workbook: dict, base: list[str], template
     (course_path / "build").mkdir(exist_ok=True)
     r = typst(
         course_path, "compile", *base, "--input", "topics=" + ",".join(topic_files), "--input", f"title={title}",
-        "--diagnostic-format", "short", str(templates / "summary.typ"), str(course_path / "build" / "summary.pdf"),
+        "--diagnostic-format", "short", str(templates / "summary.typ"), str(course_path / "build" / summary_name(course_path)),
     )
     if r.returncode != 0:
-        return False, f"summary.pdf 컴파일 실패 (work/summary/)\n{r.stderr.strip()}"
+        return False, f"{summary_name(course_path)} 컴파일 실패 (work/summary/)\n{r.stderr.strip()}"
     return True, None
 
 
@@ -112,9 +154,9 @@ def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(prog="xcram build", description="문제 JSON → 문제집 PDF")
     ap.add_argument("course", type=Path, help="과목 폴더")
     ap.add_argument("--style", choices=STYLES, help="이번 빌드에만 쓸 스타일 (없으면 workbook.json의 style)")
-    ap.add_argument("--all-styles", action="store_true", help="세 스타일을 workbook-<스타일>.pdf 로 모두 뽑는다")
+    ap.add_argument("--all-styles", action="store_true", help="세 스타일을 모두 뽑는다 (파일 이름의 스타일 자리만 다르다)")
     ap.add_argument("--set", dest="set_name", metavar="이름", help="workbook.json 대신 sets/<이름>.json을 빌드한다 (결과는 build/<이름>/)")
-    ap.add_argument("--summary", action="store_true", help="요약집(build/summary.pdf)만 만든다")
+    ap.add_argument("--summary", action="store_true", help="요약집(build/<과목>_summary.pdf)만 만든다")
     ap.add_argument("--force", action="store_true", help="캐시를 무시하고 모든 문제를 다시 검사")
     ap.add_argument("--watch", action="store_true", help="빌드 후 문제편을 지켜보며 저장할 때마다 갱신")
     opts = ap.parse_args(argv)
@@ -148,13 +190,19 @@ def main(argv: list[str] | None = None) -> int:
         if err:
             print(f"오류  {err}")
             return 1
-        print(f"요약집  {course_path / 'build' / 'summary.pdf'}" if made else "work/summary/ 에 .typ 파일이 없다.")
+        print(f"요약집  {course_path / 'build' / summary_name(course_path)}" if made else "work/summary/ 에 .typ 파일이 없다.")
         return 0 if made else 1
     if not course.workbook:
         summary = evidence_summary(course)
         if summary:
             print(summary)
-        print("아직 workbook.json이 없다. 문제를 만든 뒤에 빌드한다.")
+        from validate import set_names
+
+        others = set_names(course_path)
+        if others:
+            print(f"기본 세트(workbook.json)가 없다. 다른 세트를 --set 으로 고른다: {', '.join(others)}")
+        else:
+            print("아직 workbook.json이 없다. 문제를 만든 뒤에 빌드한다.")
         return 1
 
     build_dir = course_path / "build" / opts.set_name if opts.set_name else course_path / "build"
@@ -226,14 +274,23 @@ def main(argv: list[str] | None = None) -> int:
     if err:
         print(f"오류  {err}")
         return 1
-    outputs = ["workbook.pdf", "solutions.pdf"]
+    outputs = [pdf_name(course_path, opts.set_name, style, part) for part in MODES.values()]
     if opts.all_styles:
         for s in STYLES:
-            err = compile_books(course_path, course.workbook, lang, s, templates, build_dir, opts.set_name, suffix=f"-{s}")
+            if s == style:
+                continue
+            err = compile_books(course_path, course.workbook, lang, s, templates, build_dir, opts.set_name)
             if err:
                 print(f"오류  {err}")
                 return 1
-            outputs += [f"workbook-{s}.pdf", f"solutions-{s}.pdf"]
+            outputs += [pdf_name(course_path, opts.set_name, s, part) for part in MODES.values()]
+    # 예전 이름(workbook.pdf 등)이나 과목·세트 이름이 바뀌기 전 이름으로 남은 산출물은 지운다. build/는 빌드가 관리한다.
+    # (같은 세트의 다른 스타일 PDF는 --all-styles 로 만든 것이므로 둔다)
+    prefix = f"{course_slug(course_path)}_{set_label(course_path, opts.set_name)}_"
+    old = [p for pat in LEGACY_PDFS for p in build_dir.glob(pat)]
+    old += [p for pat in ("*_problems.pdf", "*_solutions.pdf") for p in build_dir.glob(pat) if not p.name.startswith(prefix)]
+    for p in old:
+        p.unlink(missing_ok=True)
 
     # 요약집: work/summary/*.typ 이 있으면 이름순으로 이어 붙인다.
     if not opts.set_name:  # 요약집은 과목에 하나다. 기본 빌드에서만 만든다
@@ -242,7 +299,7 @@ def main(argv: list[str] | None = None) -> int:
             print(f"오류  {err}")
             return 1
         if made:
-            outputs.append("summary.pdf")
+            outputs.append(summary_name(course_path))
 
     # 4. 번호 ↔ id ↔ 쪽수 ────────────────────────────────────
     def positions(mode: str) -> list[dict]:
@@ -262,6 +319,7 @@ def main(argv: list[str] | None = None) -> int:
         "style": style,
         "lang": lang,
         "font": font,
+        "files": {part: pdf_name(course_path, opts.set_name, style, part) for part in MODES.values()},
         "questions": [
             {
                 "number": m["number"],
@@ -270,7 +328,8 @@ def main(argv: list[str] | None = None) -> int:
                 "type": course.questions[m["id"]]["type"],
                 "status": course.questions[m["id"]]["status"],
                 "origin": course.questions[m["id"]]["origin"]["kind"],
-                "round": course.questions[m["id"]].get("round", 1),
+                "round": None if course.questions[m["id"]]["origin"]["kind"] == "past" else course.questions[m["id"]].get("round", 1),
+                "past": course.questions[m["id"]]["origin"].get("label"),
                 "page": m["page"],
                 "solution_page": sol_pages.get(m["id"]),
                 "hash": hashes[m["id"]],
@@ -293,12 +352,18 @@ def main(argv: list[str] | None = None) -> int:
     if unverified:
         print(f"  검증 필요 {len(unverified)}개: {', '.join(unverified)}")
     if flagged:
-        print(f"  검증 탈락 {len(flagged)}개: {', '.join(flagged)}")
+        past_flagged = [qid for qid in flagged if course.questions[qid]["origin"]["kind"] == "past"]
+        made_flagged = [qid for qid in flagged if qid not in past_flagged]
+        if made_flagged:
+            print(f"  검증 탈락 {len(made_flagged)}개: {', '.join(made_flagged)}")
+        if past_flagged:
+            print(f"  기출 검토 필요 {len(past_flagged)}개: {', '.join(past_flagged)}  (references/past.md 5절)")
 
     if opts.watch:
-        print("\n문제편을 지켜보는 중. 문제 JSON을 저장하면 workbook.pdf가 갱신된다. (Ctrl+C로 종료)")
+        problems = pdf_name(course_path, opts.set_name, style, "problems")
+        print(f"\n문제편을 지켜보는 중. 문제 JSON을 저장하면 {problems}가 갱신된다. (Ctrl+C로 종료)")
         os.chdir(course_path)
-        os.execvp("typst", ["typst", "watch", *base, "--input", "mode=exam", str(templates / "workbook.typ"), str(build_dir / "workbook.pdf")])
+        os.execvp("typst", ["typst", "watch", *base, "--input", "mode=exam", str(templates / "workbook.typ"), str(build_dir / problems)])
     return 0
 
 

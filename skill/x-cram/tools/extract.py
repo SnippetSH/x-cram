@@ -84,7 +84,13 @@ def main() -> int:
     found = False
     for group in ("lectures", "exams"):
         for src in sorted((course / "input" / group).glob("*")):
-            if src.name.startswith(".") or not src.is_file():
+            # 점으로 시작하는 파일(macOS의 ._*, .DS_Store)은 자료가 아니다
+            if src.name.startswith(".") or src.name == "__MACOSX":
+                continue
+            if src.is_dir():
+                print(f"{src.relative_to(course).as_posix()}/: 하위 폴더는 읽지 않는다. 안의 파일을 input/{group}/ 바로 아래로 옮긴다")
+                continue
+            if not src.is_file():
                 continue
             found = True
             ext = src.suffix.lower()

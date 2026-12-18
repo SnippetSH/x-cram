@@ -16,9 +16,16 @@
   recompute       계산 문제의 정답을 solution_check 스크립트로 다시 계산해 대조. (xcram verify recompute)
   execute         그 밖의 유형에서 solution_check 스크립트가 성공(종료 코드 0)하는가. (같은 명령 recompute가 처리)
   figure_check    렌더된 그림이 alt·문제 내용과 맞고 읽을 수 있는가. (에이전트 판정 → record)
+  transcription   기출(past)을 옮긴 것이 시험지 원문과 같은가. (xcram past compare → 에이전트 판정 → record)
+
+기출(origin.kind past)은 문제를 고칠 수 없으므로 조합이 다르다: transcription, 정답을 확정했으면 blind_solve,
+서술형이면 rubric, 강의 근거(sources)가 있으면 source_support. grade는 기출을 자동으로 탈락시키지 않는다.
+답이 다르거나 흠이 지적되면 판정으로 돌리고, 에이전트가 확인해 해설에 반영한 뒤 record한다.
 
 필요한 방식이 모두 pass면 문제의 status가 verified, 하나라도 fail이면 flagged가 된다.
 기록은 work/verify_ledger.json에 문제 내용의 해시와 함께 남는다. 내용이 바뀌면 그 문제의 기록은 무효가 된다.
+단 transcription(발문·보기·그림)과 blind_solve(유형·발문·보기·그림·정답·채점 기준)는 그 부분이 그대로면 남는다.
+해설이나 sources만 고쳤으면 source_support 등 나머지만 다시 한다.
 """
 
 from __future__ import annotations
@@ -36,7 +43,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from typst_env import SKILL, WORKDIR, common_args, pick_font, require_typst, resolve_style, run, sync_templates, typst  # noqa: E402
 from validate import Course, content_hash, load_course  # noqa: E402
 
-METHODS = ("blind_solve", "source_support", "rubric", "recompute", "execute", "figure_check")
+METHODS = ("blind_solve", "source_support", "rubric", "recompute", "execute", "figure_check", "transcription")
 
 DEFAULT_METHODS = {
     "mcq": ["blind_solve", "source_support"],
@@ -53,14 +60,29 @@ DEFAULT_METHODS = {
 
 def required_methods(q: dict, profile: dict | None = None) -> list[str]:
     """이 문제가 통과해야 하는 검증 방식. course_profile.json의 verification이 있으면 그것을 따른다."""
-    override = (profile or {}).get("verification", {}).get(q["type"])
-    methods = list(override) if override else list(DEFAULT_METHODS[q["type"]])
+    if q["origin"]["kind"] == "past":
+        methods = past_methods(q)
+    else:
+        override = (profile or {}).get("verification", {}).get(q["type"])
+        methods = list(override) if override else list(DEFAULT_METHODS[q["type"]])
     if "solution_check" in q:
         m = "recompute" if q["type"] == "calc" else "execute"
         if m not in methods:
             methods.append(m)
     if q.get("figures") and "figure_check" not in methods:
         methods.append("figure_check")
+    return methods
+
+
+def past_methods(q: dict) -> list[str]:
+    """기출: 옮긴 것이 원문과 같은지가 먼저다. 정답을 확정하지 못했으면(unknown) 가리고 풀어 대조할 정답이 없다."""
+    methods = ["transcription"]
+    if q["origin"].get("answer_from") != "unknown":
+        methods.append("blind_solve")
+    if q["type"] == "essay":
+        methods.append("rubric")
+    if q["sources"]:
+        methods.append("source_support")
     return methods
 
 
@@ -74,6 +96,31 @@ def _load(path: Path, default):
 def _write(path: Path, data) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(json.dumps(data, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+
+
+# 문제의 일부에만 달린 검증. 그 부분이 그대로면 해설·출처만 고쳐도 기록이 남는다
+# (예: 강의자료가 나중에 생겨 기출의 해설과 sources를 채울 때 원문 대조와 가리고 풀기를 다시 하지 않는다).
+SCOPED = {
+    "transcription": ("stem", "choices", "figures"),
+    "blind_solve": ("type", "stem", "choices", "figures", "answer", "rubric"),
+}
+
+
+def scope_hash(course: Course, q: dict, method: str) -> str | None:
+    fields = SCOPED.get(method)
+    if not fields:
+        return None
+    return content_hash(course.path, {k: q[k] for k in fields if k in q})
+
+
+def _carried(course: Course, q: dict, results: dict) -> dict:
+    """내용이 바뀐 문제에서, 해당 부분이 그대로인 검증 기록만 남긴다."""
+    return {m: r for m, r in results.items() if m in SCOPED and r.get("scope_hash") and r["scope_hash"] == scope_hash(course, q, m)}
+
+
+def has_lectures(course: Course) -> bool:
+    d = course.path / "input" / "lectures"
+    return d.is_dir() and any(p.is_file() and not p.name.startswith(".") for p in d.iterdir())
 
 
 def ledger_path(course: Course) -> Path:
@@ -92,7 +139,7 @@ def verification_states(course: Course, hashes: dict[str, str] | None = None) ->
     for qid, q in course.questions.items():
         h = hashes[qid] if hashes else content_hash(course.path, q)
         entry = ledger.get(qid, {})
-        results = entry.get("results", {}) if entry.get("hash") == h else {}
+        results = entry.get("results", {}) if entry.get("hash") == h else _carried(course, q, entry.get("results", {}))
         required = required_methods(q, profile)
         passed = [m for m in required if results.get(m, {}).get("result") == "pass"]
         failed = [m for m in results if results[m].get("result") == "fail"]
@@ -109,14 +156,17 @@ def _record(course: Course, qid: str, method: str, result: str, note: str = "", 
     ledger = _load(ledger_path(course), {})
     h = content_hash(course.path, course.questions[qid])
     entry = ledger.get(qid, {})
-    if entry.get("hash") != h:  # 내용이 바뀌었으면 예전 기록을 버린다
-        entry = {"hash": h, "results": {}}
+    if entry.get("hash") != h:  # 내용이 바뀌었으면 예전 기록을 버린다 (바뀌지 않은 부분의 검증은 남긴다)
+        entry = {"hash": h, "results": _carried(course, course.questions[qid], entry.get("results", {}))}
     entry["results"][method] = {
         "result": result,
         "note": note,
         "at": datetime.now().astimezone().isoformat(timespec="seconds"),
         **(extra or {}),
     }
+    sh = scope_hash(course, course.questions[qid], method)
+    if sh:
+        entry["results"][method]["scope_hash"] = sh
     ledger[qid] = entry
     _write(ledger_path(course), ledger)
 
@@ -218,13 +268,15 @@ def cmd_prepare(course: Course, opts) -> int:
             "id": qid,
             "hash": states[qid]["hash"],
             "type": q["type"],
-            "points": q["points"],
+            "points": q.get("points"),
             "stem": q["stem"],
             "image": f"work/verify/blind/{qid}.png",
             "answer_format": ANSWER_FORMAT[q["type"]],
         }
         if "choices" in q:
             packet["choices"] = q["choices"]
+        if not has_lectures(course):
+            packet["no_lectures"] = True  # 강의자료 없는 과목: 일반 지식으로 풀고, 그것을 흠으로 치지 않는다
         stem_figs = [f["alt"] for f in q.get("figures", []) if f["where"] == "stem"]
         if stem_figs:
             packet["figures"] = stem_figs
@@ -243,9 +295,15 @@ def cmd_prepare(course: Course, opts) -> int:
     print("  문제: work/verify/blind/<id>.json, <id>.png  (정답·해설·출처 없음)")
     print("  답을 쓸 곳: work/verify/answers/<id>.json")
     print('  답 형식: {"answer": ..., "unit": "", "confidence": 0.0~1.0, "issues": [], "reasoning": "..."}')
-    print("  issues에는 답에 영향을 주는 흠만 적는다: 정답이 둘 이상, 정답 없음, 조건 부족, 답이 갈리는 모호한 표현,")
-    print("    그림과 글이 어긋남, 강의자료 밖 지식이 필요함. 답에 영향이 없는 의견은 reasoning에 적는다.")
-    print("    issues가 하나라도 있으면 답이 맞아도 그 문제는 탈락한다.")
+    if has_lectures(course):
+        print("  참고할 자료: work/extracted/lectures/ (강의자료), work/summary/ (요약, 있으면)")
+        print("  issues에는 답에 영향을 주는 흠만 적는다: 정답이 둘 이상, 정답 없음, 조건 부족, 답이 갈리는 모호한 표현,")
+        print("    그림과 글이 어긋남, 강의자료 밖 지식이 필요함. 답에 영향이 없는 의견은 reasoning에 적는다.")
+    else:
+        print("  이 과목에는 강의자료가 없다: 일반 지식으로 푼다. '강의자료 밖 지식이 필요함'은 흠이 아니다.")
+        print("  issues에는 답에 영향을 주는 흠만 적는다: 정답이 둘 이상, 정답 없음, 조건 부족, 답이 갈리는 모호한 표현,")
+        print("    그림과 글이 어긋남. 답에 영향이 없는 의견은 reasoning에 적는다.")
+    print("    issues가 하나라도 있으면 답이 맞아도 그 문제는 탈락한다 (기출은 탈락시키지 않고 판정으로 돌린다).")
     print("  그림이 잘렸거나 겹쳐 보이면 이미지를 확대해서 확인한 뒤에만 흠으로 적는다 (축소된 화면에서는 잘려 보일 수 있다).")
     print("  푸는 에이전트는 questions/ 폴더와 이 대화의 문제 작성 과정을 보면 안 된다.")
     return 0
@@ -276,7 +334,7 @@ def cmd_grade(course: Course, opts) -> int:
     answers_dir = course.path / "work" / "verify" / "answers"
     judge_dir = course.path / "work" / "verify" / "judge"
     states = verification_states(course)
-    graded, need_judge, no_answer = [], [], []
+    graded, need_judge, no_answer, past_judge = [], [], [], []
     for qid in _targets(course, opts.ids):
         if not opts.ids and "blind_solve" not in states[qid]["missing"]:
             continue
@@ -303,7 +361,15 @@ def cmd_grade(course: Course, opts) -> int:
         else:
             match = None
 
-        if issues:
+        if q["origin"]["kind"] == "past" and (issues or match is not True):
+            # 기출은 고칠 수 없다: 탈락시키지 않고 판정으로 돌린다
+            _write(judge_dir / f"{qid}.json", {
+                "id": qid, "type": q["type"], "stem": q["stem"], "key": key, "rubric": q.get("rubric"),
+                "past": True, "answer_from": q["origin"]["answer_from"], "issues": issues,
+                "solver_answer": got, "solver_reasoning": ans.get("reasoning", ""),
+            })
+            past_judge.append(qid)
+        elif issues:
             _record(course, qid, "blind_solve", "fail", "푼 쪽이 문제의 흠을 지적: " + " / ".join(issues), extra)
             graded.append((qid, "탈락(흠 지적)"))
         elif match is True:
@@ -327,6 +393,15 @@ def cmd_grade(course: Course, opts) -> int:
         print("  work/verify/judge/<id>.json 에 정답과 푼 답이 나란히 있다.")
         print("  뜻이 같은지(서술형은 채점 기준을 채웠는지) 보고 기록한다:")
         print("  xcram verify record <과목 폴더> <id> blind_solve pass|fail --note \"...\"")
+    if past_judge:
+        print(f"\n기출 판정 필요 {len(past_judge)}개: {', '.join(past_judge)}  (기출은 자동으로 탈락시키지 않는다)")
+        print("  work/verify/judge/<id>.json 에 정답, 푼 답, 지적(issues)이 있다. references/past.md 5절대로:")
+        print("  - 답이 같고 지적만 있으면: 지적이 맞으면 해설에 '출제 메모'로 적는다. 문제 문장은 고치지 않는다")
+        print("  - 시험지 정답(given)과 다르면: 직접 확인한다. 시험지 정답이 맞으면 기각 사유를 남기고,")
+        print("    의심되면 해설에 두 답과 근거를 함께 적는다")
+        print("  - 추정 정답(inferred)과 다르면: 다시 풀어 본다. 그래도 갈리면 answer_from을 unknown으로 바꾸고 해설에 두 풀이를 적는다")
+        print("  해설을 고쳤으면 내용이 바뀌었으므로 다시 prepare부터. 고칠 것이 없으면:")
+        print("  xcram verify record <과목 폴더> <id> blind_solve pass --note \"...\"")
     if no_answer:
         print(f"\n답이 아직 없는 문제 {len(no_answer)}개: {', '.join(no_answer)}")
     return 0

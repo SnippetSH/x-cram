@@ -3,8 +3,9 @@
 
     xcram pool <과목 폴더>                       # 토픽별로 이미 낸 문제와 각도, 세트 목록, 다음 회차·id
     xcram similar <과목 폴더> [id ...]           # 서로 비슷한 문제, 시험 단서와 비슷한 문제 찾기
-    xcram draw <과목 폴더> --count 20 [--seed 7] # 검증된 문제에서 토픽 가중치대로 뽑아 sets/<이름>.json 을 만든다
+    xcram draw <과목 폴더> --count 20 [--seed 7] # 검증된 문제에서 토픽 가중치대로 뽑아 sets/draw<N>.json 을 만든다
     xcram draw <과목 폴더> --lectures "lec0[5-8]*"  # 범위 안의 문제만 (--count 없으면 범위 안 전부)
+    xcram draw <과목 폴더> --origin past         # 기출만 (made: 만든 문제만)
 
 세트는 문제집 구성 하나다. 기본 세트는 workbook.json, 나머지는 sets/<이름>.json.
 `xcram build <과목 폴더> --set <이름>` 으로 build/<이름>/ 에 뽑는다.
@@ -25,7 +26,12 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from validate import Course, load_course, set_names, set_path  # noqa: E402
 from verify import verification_states  # noqa: E402
 
-ORIGIN_KO = {"variant": "변형", "reconstructed": "복원", "new": "신규", "fusion": "융합"}
+ORIGIN_KO = {"variant": "변형", "reconstructed": "복원", "new": "신규", "fusion": "융합", "past": "기출"}
+
+
+def _round(q: dict) -> int | None:
+    """문제를 만든 회차. 기출은 회차가 없다 (None)."""
+    return None if q["origin"]["kind"] == "past" else q.get("round", 1)
 
 
 def _load(path: Path, default):
@@ -93,12 +99,14 @@ def cmd_pool(argv: list[str]) -> int:
     by_topic = defaultdict(list)
     for qid in sorted(course.questions):
         by_topic[course.questions[qid]["topic"]].append(qid)
-    rounds = sorted({q.get("round", 1) for q in course.questions.values()})
+    rounds = sorted({r for q in course.questions.values() if (r := _round(q)) is not None})
+    next_round = max(rounds, default=0) + 1
     next_id = f"q-{max(int(q[2:]) for q in course.questions) + 1:04d}"
+    n_past = sum(1 for q in course.questions.values() if _round(q) is None)
 
     if opts.json:
         print(json.dumps({
-            "next_round": max(rounds) + 1,
+            "next_round": next_round,
             "next_id": next_id,
             "sets": {k: len(v) for k, v in sets.items()},
             "topics": [
@@ -107,9 +115,10 @@ def cmd_pool(argv: list[str]) -> int:
                     "asked_as": t.get("asked_as", []),
                     "questions": [
                         {
-                            "id": qid, "round": course.questions[qid].get("round", 1), "type": course.questions[qid]["type"],
+                            "id": qid, "round": _round(course.questions[qid]), "type": course.questions[qid]["type"],
                             "origin": course.questions[qid]["origin"]["kind"], "angle": course.questions[qid].get("angle"),
                             "variant_of": course.questions[qid].get("variant_of"), "verdict": states[qid]["verdict"],
+                            "past": course.questions[qid]["origin"].get("label"),
                             "excerpt": _excerpt(course.questions[qid], 80),
                         }
                         for qid in by_topic.get(t["id"], [])
@@ -121,9 +130,10 @@ def cmd_pool(argv: list[str]) -> int:
         return 0
 
     verified = sum(1 for s in states.values() if s["verdict"] == "verified")
-    print(f"문제 {len(course.questions)}개 (검증 통과 {verified}개) · 회차 {', '.join(map(str, rounds))}")
+    print(f"문제 {len(course.questions)}개 (검증 통과 {verified}개) · 회차 {', '.join(map(str, rounds)) or '없음'}"
+          + (f" · 기출 {n_past}개" if n_past else ""))
     print("세트  " + " · ".join(f"{name} {len(ids)}문제" for name, ids in sets.items()))
-    print(f"다음 회차 {max(rounds) + 1} · 다음 문제 id {next_id}\n")
+    print(f"다음 회차 {next_round} · 다음 문제 id {next_id}\n")
     for t in _topics(course):
         ids = by_topic.get(t["id"], [])
         head = f"{t.get('grade') or '-'} {t.get('weight', 0):.3f}  {t['id']}"
@@ -137,8 +147,9 @@ def cmd_pool(argv: list[str]) -> int:
             mark = {"verified": " ", "flagged": "×", "pending": "?"}[states[qid]["verdict"]]
             angle = q.get("angle") or f"(각도 미기록) {_excerpt(q)}"
             variant = f" ← {q['variant_of']}의 수치 변형" if "variant_of" in q else ""
-            print(f"   {mark} {qid} [{q.get('round', 1)}회] {q['type']:<5} {ORIGIN_KO[q['origin']['kind']]}  {angle}{variant}")
-    print("\n? = 검증 대기, × = 검증 탈락. 새 회차는 여기 없는 각도와 유형으로 낸다.")
+            when = f"[{q['origin']['label']}]" if _round(q) is None else f"[{_round(q)}회]"
+            print(f"   {mark} {qid} {when} {q['type']:<5} {ORIGIN_KO[q['origin']['kind']]}  {angle}{variant}")
+    print("\n? = 검증 대기, × = 검증 탈락(기출은 검토 필요). 새 회차는 여기 없는 각도와 유형으로 낸다.")
     return 0
 
 
@@ -368,6 +379,8 @@ def _range_filter(course: Course, opts) -> tuple[list[str], list[str], list[str]
         inside = []
         for qid in ids:
             files = {src["file"] for src in qs[qid]["sources"]}
+            if not files:  # 강의 근거가 없는 기출은 어느 강의 범위에도 넣지 않는다
+                continue
             if all(hit(f) for f in files):
                 inside.append(qid)
             elif any(hit(f) for f in files):
@@ -385,18 +398,23 @@ def _range_filter(course: Course, opts) -> tuple[list[str], list[str], list[str]
         labels.append(", ".join(topics[t] for t in opts.topics))
 
     if opts.rounds:
-        have = sorted({q.get("round", 1) for q in qs.values()})
+        have = sorted({r for q in qs.values() if (r := _round(q)) is not None})
         unknown = [r for r in opts.rounds if r not in have]
         if unknown:
             sys.exit(f"오류  없는 회차: {', '.join(map(str, unknown))} (있는 회차: {', '.join(map(str, have))})")
-        ids = [qid for qid in ids if qs[qid].get("round", 1) in opts.rounds]
+        ids = [qid for qid in ids if _round(qs[qid]) in opts.rounds]
         rs = sorted(opts.rounds)
         labels.append(("Round " + ", ".join(map(str, rs))) if en else ("·".join(map(str, rs)) + "회"))
 
     # 강의자료에 걸쳐 빠진 문제 중 토픽·회차로는 범위 안이던 것만 알린다
     partial = [qid for qid in partial
                if (not opts.topics or qs[qid]["topic"] in opts.topics)
-               and (not opts.rounds or qs[qid].get("round", 1) in opts.rounds)]
+               and (not opts.rounds or _round(qs[qid]) in opts.rounds)]
+
+    if opts.origin:
+        want_past = opts.origin == "past"
+        ids = [qid for qid in ids if (_round(qs[qid]) is None) == want_past]
+        labels.append(("Past exams" if want_past else "Practice") if en else ("기출" if want_past else "예상 문제"))
     return ids, labels, partial
 
 
@@ -405,20 +423,26 @@ def cmd_draw(argv: list[str]) -> int:
     ap.add_argument("course", type=Path)
     ap.add_argument("--count", type=int, help="뽑을 문제 수 (없으면 고른 범위 안의 문제 전부. 수치 변형은 묶음마다 하나)")
     ap.add_argument("--seed", type=int, help="같은 시드면 같은 조합이 나온다 (없으면 임의로 정해 알려준다)")
-    ap.add_argument("--name", help="세트 이름 (기본 draw-<시드>)")
-    ap.add_argument("--avoid", nargs="*", default=[], metavar="세트", help="이 세트들에 든 문제는 되도록 피한다 (workbook, 2, draw-7 …)")
+    ap.add_argument("--name", help="세트 이름 (기본 draw1, draw2 … 차례 번호). 범위를 줬으면 범위를 알 수 있는 이름을 붙인다 (week5-8)")
+    ap.add_argument("--avoid", nargs="*", default=[], metavar="세트", help="이 세트들에 든 문제는 되도록 피한다 (workbook, 2, draw1 …)")
     ap.add_argument("--include-unverified", action="store_true", help="검증을 통과하지 않은 문제도 뽑는다")
     ap.add_argument("--title", help="세트 제목 (기본은 workbook.json의 제목)")
     rng_args = ap.add_argument_group("범위", "여러 개를 주면 모두 만족하는 문제만 (같은 옵션 안에서는 하나라도 맞으면)")
     rng_args.add_argument("--lectures", nargs="+", metavar="파일", help="강의자료 파일 이름이나 glob (lec05.pdf, 'lec0[5-8]*'). 근거 쪽이 모두 이 안에 있는 문제만")
     rng_args.add_argument("--topics", nargs="+", metavar="토픽", help="토픽 id (xcram pool 에 나온 것)")
-    rng_args.add_argument("--rounds", nargs="+", type=int, metavar="회차", help="만든 회차")
+    rng_args.add_argument("--rounds", nargs="+", type=int, metavar="회차", help="만든 회차 (기출은 회차가 없어 빠진다)")
+    rng_args.add_argument("--origin", choices=("past", "made"), help="past: 기출만 / made: 만든 문제만 (없으면 둘 다)")
     opts = ap.parse_args(argv)
     if opts.count is not None and opts.count < 1:
         sys.exit("오류  --count 는 1 이상")
     course = _open(opts.course)
     if not course.workbook:
-        sys.exit("오류  workbook.json이 없다. 첫 문제집을 만든 뒤에 뽑는다.")
+        # 기출만 옮긴 과목: 기본 세트 대신 기출 세트의 제목·언어·스타일을 바탕으로 쓴다
+        names = sorted(set_names(course.path), key=lambda n: (n != "past-all", not n.startswith("past-"), n))
+        base = next((wb for n in names if isinstance(wb := _load(set_path(course.path, n), None), dict) and wb.get("sections")), None)
+        if base is None:
+            sys.exit("오류  문제집 구성(workbook.json이나 sets/)이 없다. 첫 문제집을 만든 뒤에 뽑는다.")
+        course.workbook = base
     states = verification_states(course)
     sets = _sets(course)
     unknown = [s for s in opts.avoid if s not in sets]
@@ -434,9 +458,10 @@ def cmd_draw(argv: list[str]) -> int:
         sys.exit("뽑을 수 있는 문제가 없다 (검증을 통과한 문제가 없다. --include-unverified 를 쓰거나 먼저 검증한다).")
     seed = opts.seed if opts.seed is not None else random.SystemRandom().randrange(1, 10000)
     rng = random.Random(seed)
-    name = opts.name or f"draw-{seed}"
-    if not re.fullmatch(r"[\w가-힣.-]+", name) or name == "workbook":
-        sys.exit("오류  세트 이름에는 글자, 숫자, -, _, . 만 쓴다 ('workbook'은 쓸 수 없다)")
+    used = [int(m.group(1)) for n in set_names(course.path) if (m := re.fullmatch(r"draw(\d+)", n))]
+    name = opts.name or f"draw{max(used, default=0) + 1}"
+    if not re.fullmatch(r"[\w가-힣.-]+", name) or name == "workbook" or name.isdigit():
+        sys.exit("오류  세트 이름에는 글자, 숫자, -, _, . 만 쓴다 ('workbook'과 숫자만인 이름은 회차 몫이라 쓸 수 없다)")
 
     # 원래 문제와 그 수치 변형은 한 묶음으로 보고, 한 세트에 하나만 넣는다.
     groups = defaultdict(list)
@@ -467,13 +492,16 @@ def cmd_draw(argv: list[str]) -> int:
             picked.append(rng.choice(fresh))
 
     # 섹션: 기본 문제집에서 그 토픽이 놓였던 섹션을 따른다. 없으면 토픽 제목.
+    # 기출 세트의 섹션은 시험 이름이라 토픽 묶음이 아니므로 만든 문제가 놓인 섹션만 본다.
     section_of = {}
+    order = []
     for sec in course.workbook["sections"]:
         for qid in sec["questions"]:
-            if qid in course.questions:
+            if qid in course.questions and _round(course.questions[qid]) is not None:
                 section_of.setdefault(course.questions[qid]["topic"], sec["title"])
+                if sec["title"] not in order:
+                    order.append(sec["title"])
     topic_title = {t["id"]: t.get("title", t["id"]) for t in topics}
-    order = [sec["title"] for sec in course.workbook["sections"]]
     sections = defaultdict(list)
     for qid in sorted(picked):
         topic = course.questions[qid]["topic"]
@@ -492,6 +520,8 @@ def cmd_draw(argv: list[str]) -> int:
         "style": course.workbook.get("style", "workbook"),
         "sections": [{"title": t, "questions": sections[t]} for t in titles],
     }
+    if any(_round(course.questions[q]) is None for q in picked):
+        wb["show_origin"] = True  # 기출이 섞이면 출처를 찍는다
     if course.workbook.get("font"):
         wb["font"] = course.workbook["font"]
     if course.workbook.get("csat"):  # 회차(session)와 안내(note)는 세트마다 다르므로 물려받지 않는다
@@ -502,7 +532,7 @@ def cmd_draw(argv: list[str]) -> int:
     out.parent.mkdir(exist_ok=True)
     out.write_text(json.dumps(wb, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
 
-    points = sum(course.questions[q]["points"] for q in picked)
+    points = sum(course.questions[q].get("points", 0) for q in picked)
     types = Counter(course.questions[q]["type"] for q in picked)
     print(f"세트 '{name}': {len(picked)}문제, {points:g}점 · " + " ".join(f"{k}×{v}" for k, v in types.most_common()) + f" · 시드 {seed}")
     if range_labels:

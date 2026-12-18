@@ -10,9 +10,10 @@
 
 문제는 지우지 않는다. 회차를 거듭할수록 `questions/`에 쌓이고(문제 풀), 어떤 문제를 어떤 순서로
 싣느냐는 **세트**가 정한다. 기본 세트는 `workbook.json`(1회), 나머지는 `sets/<이름>.json`이다.
+옮긴 기출의 세트(`sets/past-*.json`)는 회차가 아니다. 기출만 있는 폴더의 첫 예상 문제집은 1회(`workbook.json`)다.
 
 ```bash
-xcram build <과목 폴더> --set 2      # sets/2.json → build/2/workbook.pdf, solutions.pdf
+xcram build <과목 폴더> --set 2      # sets/2.json → build/2/<과목>_mock2_<스타일>_problems.pdf, ..._solutions.pdf
 ```
 
 ## 새 회차
@@ -104,14 +105,15 @@ xcram verify status <과목 폴더>
 ```bash
 xcram draw <과목 폴더> --count 20                 # 임의의 시드로 뽑고 시드를 알려준다
 xcram draw <과목 폴더> --count 20 --seed 7        # 같은 시드는 항상 같은 조합
-xcram draw <과목 폴더> --count 20 --avoid workbook draw-7   # 그 세트들에 든 문제는 되도록 피한다
-xcram build <과목 폴더> --set draw-7
+xcram draw <과목 폴더> --count 20 --avoid workbook draw1    # 그 세트들에 든 문제는 되도록 피한다
+xcram build <과목 폴더> --set draw2
 ```
 
 - 검증을 통과한 문제만 뽑는다 (`--include-unverified`로 풀 수 있다).
 - 토픽 가중치에 비례해 자리를 나누고, 토픽 안에서는 무작위로 고른다.
 - 원래 문제와 그 수치 변형은 한 세트에 하나만 들어간다.
-- 세트 이름은 `--name`으로 정한다 (기본 `draw-<시드>`). 제목은 `--title`.
+- 세트 이름은 `--name`으로 정한다. 없으면 `draw1`, `draw2` … 차례 번호다 (시드는 세트 부제와 출력에 남는다). 제목은 `--title`.
+  숫자만인 이름은 예상 문제 회차(`sets/2.json` = 2회) 몫이라 쓸 수 없다.
 - 풀이 작으면 세트끼리 많이 겹친다. `draw`가 다른 세트와 같은 문제 수를 알려주므로,
   겹침이 크면 새 회차를 만들어 풀을 키우는 쪽을 권한다.
 
@@ -124,14 +126,18 @@ xcram draw <과목 폴더> --lectures lec05.pdf lec06.pdf lec07.pdf lec08.pdf --
 xcram draw <과목 폴더> --lectures "lec0[5-8]*"           # glob도 된다. --count 없으면 범위 안 전부
 xcram draw <과목 폴더> --topics rc-transient --name rc   # 토픽(단원)으로
 xcram draw <과목 폴더> --rounds 2 3                       # 만든 회차로
+xcram draw <과목 폴더> --origin past                      # 기출만 (토픽별로 모인다). made: 만든 문제만
 ```
 
 - `--lectures`: 강의자료 파일 이름이나 glob (대소문자 무시). 문제의 근거 쪽(`sources`)이 **모두** 고른 파일 안에 있어야 범위 안이다.
   범위 밖 자료도 근거로 쓴 문제는 빼고, 몇 개를 뺐는지 알려준다.
-- `--topics`: 토픽 id (`xcram pool`에 나온 것). `--rounds`: 문제를 만든 회차.
+- `--topics`: 토픽 id (`xcram pool`에 나온 것). `--rounds`: 문제를 만든 회차 (기출은 회차가 없어 빠진다).
+- `--origin`: `past`는 옮긴 기출만, `made`는 만든 문제만. 기출이 섞인 세트에는 문제 옆에 출처가 찍힌다 ([past.md](past.md)).
+  강의 근거(`sources`)가 없는 기출은 `--lectures` 범위에 들지 않는다.
 - 여러 옵션을 같이 주면 모두 만족하는 문제만, 한 옵션에 여러 값을 주면 그중 하나라도 맞는 문제다.
 - `--count`를 주지 않으면 범위 안의 문제를 모두 넣는다 (수치 변형은 묶음마다 하나). 주면 범위 안에서 토픽 가중치대로 뽑는다.
-- 범위는 세트 부제에 찍힌다. 세트 이름은 범위를 알 수 있게 `--name week5-8`처럼 붙이는 편이 좋다.
+- 범위는 세트 부제에 찍힌다. 범위를 줬으면 **세트 이름도 범위를 알 수 있게 `--name`으로 붙인다** (`week5-8`, `rc`, `past-by-topic`).
+  세트 이름이 PDF 파일 이름에 들어가기 때문이다 (`<과목>_week5-8_csat_problems.pdf`).
 
 "주차"는 문제에 적혀 있지 않다. `input/lectures/`의 파일 이름을 보고 사용자가 말한 주차에 해당하는 파일을 골라
 `--lectures`에 넘긴다. 파일 이름만으로 주차를 알 수 없으면 (예: `Lecture_4.pdf`가 몇 주차인지 모를 때) 어느 파일까지인지 사용자에게 묻는다.

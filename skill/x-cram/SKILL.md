@@ -1,6 +1,6 @@
 ---
 name: x-cram
-description: 강의자료와 시험 자료(족보, 수강 후기)로 시험 대비 요약집과 예상 문제집 PDF를 만든다. "이 과목 문제집 만들어줘", "족보 스타일로 예상 문제 뽑아줘", "시험 대비 자료 만들어줘" 같은 요청과, 이미 만든 문제집의 문제를 고치거나 문제지 스타일을 바꾸는 요청에 쓴다.
+description: 강의자료와 시험 자료(족보, 수강 후기)로 시험 대비 요약집과 예상 문제집 PDF를 만든다. 족보·기출 시험지를 원문 그대로 깔끔하게 다시 조판하고 정답과 해설을 붙이기도 한다. "이 과목 문제집 만들어줘", "족보 스타일로 예상 문제 뽑아줘", "시험 대비 자료 만들어줘", "족보 정리해줘", "기출에 해설 달아줘" 같은 요청과, 이미 만든 문제집의 문제를 고치거나 문제지 스타일을 바꾸는 요청에 쓴다.
 argument-hint: "[과목 폴더] [workbook|csat|plain] [ko|en]"
 ---
 
@@ -37,7 +37,8 @@ uv run --project "${CLAUDE_SKILL_DIR}" "${CLAUDE_SKILL_DIR}/tools/xcram.py" <명
 | `xcram verify status\|prepare\|grade\|recompute\|record <과목 폴더> …` | 검증 |
 | `xcram pool <과목 폴더>` | 이미 낸 문제를 토픽·각도별로 보기, 다음 회차와 다음 문제 id |
 | `xcram similar <과목 폴더> [id]` | 서로 비슷한 문제, 시험 단서와 비슷한 문제 찾기. 언어가 다른 쌍은 읽고 판단할 후보로 보여준다 |
-| `xcram draw <과목 폴더> [--count N] [--lectures 파일…] [--topics 토픽…] [--rounds 회차…]` | 풀에서 뽑아 새 세트 만들기. 범위를 주면 그 안에서만 |
+| `xcram draw <과목 폴더> [--count N] [--lectures 파일…] [--topics 토픽…] [--rounds 회차…] [--origin past\|made]` | 풀에서 뽑아 새 세트 만들기. 범위를 주면 그 안에서만 |
+| `xcram past import\|status\|crop\|compare <과목 폴더> …` | 기출 재조판: 시험지 원문 문항을 문제 풀로 옮기기(`--style`), 진행 상황, 시험지 그림 자르기, 원문과 나란히 대조 |
 | `xcram styles` | 고를 수 있는 문제지 스타일 |
 | `xcram fonts [과목 폴더]` | 글꼴 확인: 폴더에 든 글꼴 이름, 스타일별로 실제 쓰일 글꼴 |
 
@@ -48,18 +49,23 @@ uv run --project "${CLAUDE_SKILL_DIR}" "${CLAUDE_SKILL_DIR}/tools/xcram.py" <명
 2. **과목 폴더**를 정한다. 인자로 받았으면 그것, 아니면 현재 폴더에 `input/`이 있으면 현재 폴더.
    둘 다 아니면 사용자에게 자료가 어디 있는지 묻고 `xcram init <폴더>`로 뼈대를 만든 뒤
    자료를 `input/lectures/`, `input/exams/`에 넣게 한다 (사용자가 파일을 건네주면 직접 넣는다).
+   압축 파일은 과목 폴더 밖(임시 폴더)에서 풀고 자료 파일만 `input/` 아래로 옮긴다. 하위 폴더는 읽히지 않으므로 파일을 바로 아래에 두고,
+   `__MACOSX/`, `._*`, `.DS_Store` 같은 운영체제 부속 파일은 넣지 않는다 (extract는 점으로 시작하는 파일을 건너뛴다).
 3. **무슨 요청인지** 가린다.
 
 | 요청 | 할 일 |
 |---|---|
-| 처음부터 만들기 (`questions/`가 비어 있다) | 아래 "만드는 순서" 전체 |
+| 처음부터 만들기 (`questions/`가 비었거나 옮긴 기출뿐이다) | 아래 "만드는 순서" 전체. 기출만 있던 폴더면 첫 예상 문제집은 `workbook.json`(1회)이다. 기출 세트(`sets/past-*`)와 기출 문제는 그대로 둔다 |
 | **이미 문제집이 있는 폴더에서 다시 "만들어줘"**, "한 회 더", "다른 문제로" | 새 회차를 만든다: [references/rounds.md](references/rounds.md). 기존 문제는 그대로 둔다 |
 | "있는 문제로 섞어서", "N문제만 뽑아줘" | 풀에서 뽑기: [references/rounds.md](references/rounds.md)의 `xcram draw` |
 | "5~8주차만", "중간고사 범위로", "이 단원만 모아서" | 범위를 골라 뽑기: [references/rounds.md](references/rounds.md)의 "범위 골라 뽑기" |
+| "족보 정리해줘", "기출 깔끔하게 다시 조판해줘", "기출에 해설 달아줘", "기출 토픽별로 모아줘" | 기출 재조판: [references/past.md](references/past.md). 예상 문제를 만들지 않는다. 강의자료가 없어도 된다. 스타일은 아래처럼 정한다 (말하지 않았으면 묻는다) |
+| "기출이랑 예상 문제 섞어서" | 기출을 옮긴 뒤(past.md) `xcram draw` |
 | "12번 고쳐줘", "7번 빼줘", 순서 바꾸기 | [references/fix.md](references/fix.md) |
 | 스타일만 바꾸기 | `workbook.json`의 `style`을 고치고 `xcram build`. 문제와 검증 기록은 그대로다 |
 | 글꼴 바꾸기, "이 글꼴로 해줘" | 아래 "글꼴". 문제와 검증 기록은 그대로다 |
-| 자료가 추가됨 | 추출부터 다시. 이미 있는 산출물은 고쳐 쓴다 |
+| 자료가 추가됨 | 추출부터 다시. 이미 있는 산출물은 고쳐 쓴다. 토픽 지도를 다시 만들 때 이미 있는 문제(기출 포함)가 쓰는 토픽 id는 바꾸지 않는다 |
+| 기출을 정리해 둔 폴더에 강의자료를 더함 ("예상 문제 만들어줘" 포함) | 자료가 추가된 경우와 같이 하고, 기출 해설에 강의 근거를 채운다 ([references/past.md](references/past.md) 7절). 예상 문제를 원하면 이어서 "처음부터 만들기" |
 
 ## 시작할 때 정하는 것
 
@@ -75,7 +81,7 @@ uv run --project "${CLAUDE_SKILL_DIR}" "${CLAUDE_SKILL_DIR}/tools/xcram.py" <명
 | `style` | 생김새 |
 |---|---|
 | `workbook` | 2단 문제집. 섹션 제목, 풀이 공간, 문제마다 id 표시. 공부용으로 무난하다 |
-| `csat` | 한국 모의고사(수능) 형식. 시험 이름·영역·쪽 번호가 든 머리와 빗금 쪽수 칸, 2단에 가운데 세로선, 명조 계열, 배점은 발문 끝, 한 단에 최대 3문제(계산 문제 2개, 긴 계산 1개)만 놓고 나머지는 풀이 공간으로 비운다 |
+| `csat` | 한국 모의고사(수능) 형식. 시험 이름·영역·쪽 번호가 든 머리와 빗금 쪽수 칸, 2단에 가운데 세로선, 명조 계열, 배점은 발문 끝, 한 단에 최대 3문제(계산 문제 2개, 긴 계산 1개)만 놓고 나머지는 풀이 공간으로 비운다. 문제편 끝에 "확인 사항" 상자(답안 기입 확인 안내)가 저절로 붙는다 |
 | `plain` | 1단 나열. 제목 아래로 문제만 차례로 놓인다. 대학 기출 시험지 꼴 |
 
 스타일은 조판만 바꾼다. 나중에 바꿔도 문제를 다시 만들거나 검증할 필요가 없으므로,
@@ -89,6 +95,7 @@ uv run --project "${CLAUDE_SKILL_DIR}" "${CLAUDE_SKILL_DIR}/tools/xcram.py" <명
 3. 판단할 문장이 없으면(폴더 경로·스타일 이름뿐이거나 인자가 없음) 그 대화에서 사용자가 쓰는 언어, 그것도 없으면 `ko`.
 
 이미 `workbook.json`에 `lang`이 있는 폴더(새 회차, 고치기, 뽑기)는 사용자가 바꾸라고 하지 않는 한 그 언어를 유지한다.
+기출 재조판은 발문·보기만 예외다: 기출 본문은 번역하지 않고 시험지 언어 그대로 싣고, 틀·라벨·해설은 위에서 정한 언어로 쓴다 ([references/past.md](references/past.md)).
 강의자료나 시험 단서의 언어는 문제집 언어를 정하지 않는다. 영어 족보라도 한국어로 지시했으면 한국어로 만든다.
 2·3번으로 정했으면, 끝낼 때 어떤 언어로 만들었는지와 바꾸는 법(예: "영어로 바꿔줘")을 한 줄로 알린다.
 
@@ -127,7 +134,7 @@ xcram build <과목 폴더>     # 빌드 완료 줄에 쓰인 글꼴이 찍힌�
 | 3. 문제 만들기 | [references/generate.md](references/generate.md), [references/authoring.md](references/authoring.md) | `work/blueprint.json`, `questions/q-*.json`, `workbook.json` |
 | 3-1. 그림 | [references/figure.md](references/figure.md) | `assets/` |
 | 4. 검증 | [references/verify.md](references/verify.md) | `work/verify_ledger.json`, 문제의 `status` |
-| 5. 빌드 | `xcram build <과목 폴더>` | `build/workbook.pdf`, `solutions.pdf`, `summary.pdf` |
+| 5. 빌드 | `xcram build <과목 폴더>` | `build/<과목>_mock1_<스타일>_problems.pdf`, `..._solutions.pdf`, `<과목>_summary.pdf` (아래 "파일 이름") |
 
 끊지 말고 끝까지 간다. 사용자에게 꼭 물어야 하는 것은 과목 폴더(모를 때)와 스타일(말하지 않았을 때)뿐이다.
 
@@ -146,6 +153,15 @@ xcram build <과목 폴더>     # 빌드 완료 줄에 쓰인 글꼴이 찍힌�
 └── .xcram/                템플릿 사본 (빌드가 관리한다. 고치지 않는다)
 ```
 
+## 파일 이름
+
+`build/`의 PDF는 `<과목>_<세트>_<스타일>_problems.pdf` / `..._solutions.pdf`, 요약집은 `<과목>_summary.pdf`다.
+
+- `<과목>`: `work/course_profile.json`의 `slug`. 자료를 읽어 들일 때 과목의 영어 이름을 소문자·숫자·하이픈으로 정해 적는다 (`microprocessor`, `circuit-theory`).
+  없으면 과목 폴더 이름이 영문이면 그것, 아니면 `xcram`.
+- `<세트>`: `workbook.json`은 `mock1`, `sets/2.json`처럼 이름이 숫자인 세트는 `mock2`… (예상 문제 회차), 나머지는 세트 이름 그대로
+  (`past-2022-2-mid`, `past-all`, `draw1`, `week5-8`). 같은 세트의 산출물은 `build/<세트>/`에 모인다 (기본 세트는 `build/`).
+
 ## 규칙
 
 - **`build/`와 `.xcram/`은 고치지 않는다.** 문제집을 바꾸려면 `questions/`, `assets/`, `workbook.json`을 고치고 다시 빌드한다.
@@ -153,12 +169,14 @@ xcram build <과목 폴더>     # 빌드 완료 줄에 쓰인 글꼴이 찍힌�
 - **문제는 지우지 않는다.** 다시 만들 때도 기존 문제 파일을 덮어쓰지 않고 새 id로 더한다.
 - **문제의 `status`는 검증 도구가 붙인다.** 손으로 `verified`로 바꾸지 않는다.
 - **강의자료에 근거가 없는 내용은 쓰지 않는다.** 요약의 모든 항목과 모든 문제는 강의자료의 (파일, 쪽)을 단다.
+  예외는 기출(`origin.kind: "past"`)뿐이다: 강의 범위 밖이거나 강의자료가 없으면 `sources`를 비우고, 해설편에 그렇게 찍힌다.
+- **기출은 문장을 고치지 않는다.** 표기(수식·코드·표)만 바꾸고, 흠은 해설에 "출제 메모"로 적는다.
 - 고친 뒤에는 빌드하고 `build/preview/q-XXXX.png`를 열어 눈으로 확인한다.
 - 스키마는 스킬 폴더의 `schema/`, 완성된 예시는 `examples/demo/`에 있다.
 
 ## 마지막 보고에 넣을 것
 
-- 만든 파일의 위치 (`build/workbook.pdf` 등)
+- 만든 파일의 위치 (`build/<과목>_mock1_csat_problems.pdf` 등. 빌드 출력에 이름이 찍힌다)
 - 과목을 어떻게 파악했는지: 성격, 시험 단서 수준(`papers` / `recalled` / `hints` / `none`), 범위
 - 가중치가 높은 토픽 몇 개와 그 근거
 - 검증에서 탈락해 고쳤거나 뺀 문제

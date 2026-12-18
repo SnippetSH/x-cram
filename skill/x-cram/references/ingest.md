@@ -44,12 +44,17 @@ xcram extract <과목 폴더>
 ```
 
 - 실제 시험지의 문항 → `items`, `fidelity: "full"`. 소문항이 있으면 문항 하나로 두고 `text`에 다 적는다.
+  객관식 보기는 `choices`에 따로 적고(보기 기호는 빼고) `text`에는 넣지 않는다. 시험지 번호는 `number`에, 쪽은 `page`에.
+  기출을 재조판할 시험지는 문항의 영역 `region`도 적고, 번호·배점 머리말은 `text`에서 빼 `number`·`points`로 옮긴다 ([past.md](past.md) 1절).
+- 출처의 `exam.name`은 사용자 언어(`output_lang`)로 적는다 ("중간고사" / "Midterm").
 - 후기에 적힌 문제 예시 → `items`, `fidelity: "recalled"`.
 - 시험 전체에 대한 언급 → `hints` (`topic_weight` / `detail` / `format` / `style` / `scope` / `stability`).
 - `text`는 **원문 그대로**. 다듬거나 보태지 않는다. 그림·코드가 주어진 문제는 `given`에 표시한다.
 - 이번 문제집의 범위가 아닌 시험(중간고사 대비인데 기말고사 후기)의 문제 예시와 언급도 그대로 옮긴다. 토픽 가중치에는 쓰지 않고 스타일 참고로 쓴다.
 - id는 `<연도>-<학기>-<시험>-<번호>` 꼴 (`2022-2-mid-3`, 후기는 `2023-2-final-r1`), hints는 `h-01`부터.
 - 출처마다 신뢰도(추천 수)가 보이면 `credibility`에 적는다.
+- 시험 정보(`exam`)는 출처에 붙는다. 후기 화면 한 장에 여러 시험(2023 중간, 2024 기말 …)의 후기가 섞여 있으면
+  시험마다 출처를 따로 만들고 모두 같은 `file`을 가리키게 한다 (`rev-2023-2-mid`, `rev-2024-2-final`). 문항과 언급은 해당 시험의 출처에 단다.
 
 **정답**: 자료에 정답이 있으면 `answer.status: "given"`. 없으면 강의자료로 직접 풀어 `"inferred"`와
 `confidence`를 적고, 못 풀면 `"none"` (받은 강의자료의 범위 밖 문항은 `"none"`으로 둔다). 주어진 정답이 풀이와 다르면 `disagrees_with_given: true`.
@@ -65,6 +70,7 @@ xcram validate <과목 폴더>     # 단서 수준(papers / recalled / hints / n
 ```json
 {
   "course": "마이크로프로세서응용",
+  "slug": "microprocessor",
   "output_lang": "ko",
   "source_lang": "en",
   "nature": { "memorization": 0.4, "calculation": 0.2, "code": 0.4, "figure_dependent": 0.2 },
@@ -76,6 +82,7 @@ xcram validate <과목 폴더>     # 단서 수준(papers / recalled / hints / n
 }
 ```
 
+- `slug`: 과목의 영어 이름을 소문자·숫자·하이픈으로 (PDF 파일 이름 앞에 붙는다. SKILL.md의 "파일 이름").
 - `nature`는 하나로 분류하지 말고 비율로.
 - `verification`은 기본 조합([verify.md](verify.md))과 다르게 하고 싶은 유형만 적는다. 없어도 된다.
 - `scope`: 받은 강의자료가 어느 시험 범위인지 판단한다. 범위 밖 시험의 단서는 스타일 참고로만 쓴다.

@@ -8,6 +8,7 @@
 | `essay` | `blind_solve`, `rubric`, `source_support` |
 | `solution_check`가 있으면 | + `recompute`(계산) 또는 `execute`(그 밖) |
 | `figures`가 있으면 | + `figure_check` |
+| 기출 (`origin.kind: "past"`) | 위 표 대신 `transcription`(원문 대조) + 정답을 확정했으면 `blind_solve` + 서술형이면 `rubric` + `sources`가 있으면 `source_support`. 판정도 다르다: [past.md](past.md) 5절 |
 
 ```bash
 xcram verify status <과목 폴더>     # 문제별로 무엇이 남았는지
@@ -16,6 +17,8 @@ xcram verify status <과목 폴더>     # 문제별로 무엇이 남았는지
 필요한 방식이 모두 통과하면 `status: "verified"`, 하나라도 탈락하면 `"flagged"`가 도구에 의해 붙는다.
 문제 JSON의 `status`를 손으로 바꾸지 않는다. 내용이 바뀌면 그 문제의 기록은 자동으로 무효가 되고,
 다음 `xcram build`나 `xcram verify` 명령에서 `status`가 `draft`로 돌아간다.
+예외: `blind_solve`(유형·발문·보기·그림·정답·채점 기준)와 `transcription`(발문·보기·그림)은 그 부분이 그대로면 기록이 남는다.
+해설이나 `sources`만 고쳤으면 `xcram verify status`에 남은 것(대개 `source_support`)만 다시 한다.
 
 ## 1. 기계가 하는 것 먼저
 
@@ -34,7 +37,8 @@ xcram verify prepare <과목 폴더>
 **문제를 만든 맥락과 분리된 에이전트**에게 풀게 한다 (서브에이전트 또는 새 세션).
 (Antigravity 등 읽기 전용/쓰기 가능 서브에이전트가 구분된 환경에서는 `work/verify/answers/<id>.json`을 직접 써야 하므로 `self` 등 쓰기 도구가 있는 서브에이전트를 사용한다.) 지시할 것:
 
-- `work/verify/blind/`의 문제와 이미지, `work/summary/`, `work/extracted/lectures/`만 본다.
+- `work/verify/blind/`의 문제와 이미지, `work/summary/`(있으면), `work/extracted/lectures/`만 본다.
+  강의자료가 없는 과목(기출만 정리)은 풀이 묶음에 `no_lectures: true`가 있다: 일반 지식으로 풀고, 아래의 "강의자료 밖 지식이 필요함"은 흠으로 치지 않는다.
   `questions/`, `work/verify/judge/`, `work/blueprint.json`은 보지 않는다.
 - 문제마다 `work/verify/answers/<id>.json`을 쓴다:
   `{"answer": ..., "unit": "", "confidence": 0.0~1.0, "issues": [], "reasoning": "..."}`

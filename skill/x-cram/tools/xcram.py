@@ -12,6 +12,7 @@
     xcram pool <과목 폴더>             이미 낸 문제를 토픽·각도별로 보기, 다음 회차와 다음 문제 id
     xcram similar <과목 폴더> [id ...] 서로 비슷한 문제, 시험 단서와 비슷한 문제 찾기
     xcram draw <과목 폴더> --count N [--seed S] [--avoid 세트 ...]   풀에서 뽑아 새 세트 만들기
+    xcram past import|status|crop|compare <과목 폴더> ...   기출 재조판: 시험지 원문 문항 → 문제 풀, 그림 자르기, 원문 대조
     xcram styles                      고를 수 있는 문제지 스타일
     xcram fonts [과목 폴더]            글꼴 확인: 폴더에 든 글꼴 이름, 스타일별로 쓰일 글꼴
 
@@ -184,6 +185,10 @@ def main() -> int:
         from pool import COMMANDS
 
         return COMMANDS[cmd](rest)
+    if cmd == "past":
+        from past import main as past_main
+
+        return past_main(rest)
     modules = {"extract": "extract", "validate": "validate", "figure": "figure", "build": "build", "verify": "verify"}
     if cmd not in modules:
         print(f"모르는 명령: {cmd}\n")

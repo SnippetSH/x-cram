@@ -10,7 +10,7 @@
 | 회로 | `schemdraw` | 파이썬 소스. `xcram_fig.drawing`, `save` |
 | 그래프·트리·상태도 | `graphviz` | `.dot` 소스 (`brew install graphviz` 필요) |
 | 메모리 맵, 레지스터·스택 그림, 블록도, 모식도 | `svg` | SVG 직접 작성 |
-| 원본 그대로 필요한 것 | `crop` | 강의자료 쪽 이미지에서 잘라 쓴다 |
+| 원본 그대로 필요한 것 | `crop` | 강의자료 쪽 이미지에서 잘라 쓴다. 기출 시험지의 그림은 `xcram past crop`으로 PDF에서 고해상도로 잘라 단다 ([past.md](past.md)) |
 
 표로 충분한 것(레지스터 값 목록 등)은 그림 대신 본문에 Typst `#table`을 쓴다.
 

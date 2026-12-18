@@ -25,6 +25,9 @@
 
 ## 1. 토픽 지도 → `work/topic_map.json`
 
+이미 지도가 있고(기출만 정리할 때 만든 것 등) 자료가 늘어 다시 만들 때는, 이미 있는 문제가 쓰는 토픽 id를 그대로 둔다.
+토픽을 더 잘게 나누더라도 기존 id는 남겨 그 문제들이 가리킬 곳이 있게 한다 (`validate`가 지도에 없는 토픽을 알린다).
+
 ```json
 {
   "topics": [
@@ -85,7 +88,7 @@ SRAM·주변장치 영역의 비트 하나를 별칭 영역의 워드 하나로 
 요약집만 먼저 뽑아 확인한다 (문제를 만들기 전에도 된다):
 
 ```bash
-xcram build <과목 폴더> --summary      # → build/summary.pdf
+xcram build <과목 폴더> --summary      # → build/<과목>_summary.pdf
 ```
 
 Typst 문법 오류가 나면 파일 이름과 줄 번호가 출력된다. 본문 쓰는 규칙은 [authoring.md](authoring.md)의 "Typst 마크업"과 같다.

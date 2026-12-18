@@ -61,12 +61,19 @@
             "enum": ["full", "recalled"],
             "description": "full: 시험지 원문 / recalled: 누군가 기억해서 옮긴 요약 (지문·보기·수치가 빠져 있을 수 있다)"
           },
-          "text": { "type": "string", "minLength": 1, "description": "원문 그대로. 고치거나 보태지 않는다" },
+          "text": { "type": "string", "minLength": 1, "description": "원문 그대로. 고치거나 보태지 않는다. choices를 따로 적으면 보기는 넣지 않는다" },
           "number": { "type": "string" },
           "page": { "type": "integer", "minimum": 1 },
+          "region": {
+            "description": "page 쪽 이미지에서 이 문항이 차지하는 영역 [왼쪽, 위, 오른쪽, 아래]. 쪽 너비·높이에 대한 비율(0–1). 기출 재조판의 원문 대조에 쓴다",
+            "type": "array",
+            "minItems": 4,
+            "maxItems": 4,
+            "items": { "type": "number", "minimum": 0, "maximum": 1 }
+          },
           "type": { "enum": ["mcq", "ox", "short", "calc", "essay", "code"] },
           "points": { "type": "number" },
-          "choices": { "type": "array", "items": { "type": "string" } },
+          "choices": { "type": "array", "items": { "type": "string" }, "description": "보기 원문. 보기 기호(①, (A), 1))는 뺀다" },
           "given": {
             "description": "문제와 함께 주어진 자료",
             "type": "array",

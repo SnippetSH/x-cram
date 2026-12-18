@@ -17,6 +17,7 @@
    xcram verify prepare <과목 폴더> q-XXXX
    ```
    오타·띄어쓰기처럼 뜻이 안 바뀌는 수정도 기록은 무효가 되므로 다시 통과시켜야 한다.
+   해설·`sources`만 고쳤으면 가리고 풀기(`blind_solve`)와 원문 대조(`transcription`) 기록은 남는다. `xcram verify status`에 나오는 남은 것만 한다.
    고친 문제의 `status`는 다음 빌드에서 `draft`로 돌아간다 (손으로 바꾸지 않는다).
 
 순서 바꾸기, 빼기, 섹션 옮기기는 `workbook.json`만 고친다. 문제 파일은 그대로 두고, 검증 기록도 유지된다.

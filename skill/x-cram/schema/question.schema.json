@@ -8,7 +8,6 @@
     "id",
     "topic",
     "type",
-    "points",
     "stem",
     "answer",
     "explanation",
@@ -59,7 +58,8 @@
     },
     "points": {
       "type": "number",
-      "exclusiveMinimum": 0
+      "exclusiveMinimum": 0,
+      "description": "배점. 기출(origin.kind past)은 시험지에 배점이 없으면 생략한다"
     },
     "stem": {
       "type": "string",
@@ -184,7 +184,6 @@
     },
     "sources": {
       "type": "array",
-      "minItems": 1,
       "items": {
         "type": "object",
         "additionalProperties": false,
@@ -205,7 +204,8 @@
             "type": "string"
           }
         }
-      }
+      },
+      "description": "정답·해설의 근거가 되는 강의자료 쪽. 기출이 아니면 하나 이상. 기출은 강의 범위 밖이거나 강의자료가 없으면 빈 배열"
     },
     "origin": {
       "type": "object",
@@ -219,9 +219,10 @@
             "variant",
             "reconstructed",
             "new",
-            "fusion"
+            "fusion",
+            "past"
           ],
-          "description": "variant: 원문 문항의 조건·수치·방향을 바꿈 / reconstructed: 기억으로 옮긴 한 줄 단서를 온전한 문제로 되살림 / new: 단서가 안 물어본 각도 / fusion: 토픽 결합"
+          "description": "variant: 원문 문항의 조건·수치·방향을 바꿈 / reconstructed: 기억으로 옮긴 한 줄 단서를 온전한 문제로 되살림 / new: 단서가 안 물어본 각도 / fusion: 토픽 결합 / past: 기출 문항을 원문 그대로 옮김 (references/past.md)"
         },
         "modeled_on": {
           "type": "array",
@@ -229,6 +230,28 @@
             "type": "string"
           },
           "description": "바탕이 된 시험 단서의 id (exam_evidence.json의 items·hints)"
+        },
+        "number": {
+          "type": "string",
+          "minLength": 1,
+          "description": "past: 시험지의 원래 문항 번호 (예: 6, 3-1)"
+        },
+        "label": {
+          "type": "string",
+          "minLength": 1,
+          "description": "past: 문제지·해설에 찍는 출처 (예: 2022-2 중간 6번)"
+        },
+        "answer_from": {
+          "enum": [
+            "given",
+            "inferred",
+            "unknown"
+          ],
+          "description": "past: 정답의 출처. given: 시험지·자료에 있음 / inferred: 강의자료로 풀었음 / unknown: 확정하지 못함 (answer는 가장 유력한 답)"
+        },
+        "no_lecture_source": {
+          "type": "boolean",
+          "description": "past: 강의자료를 찾아봤지만 이 문항의 근거가 될 쪽이 없다 (강의 범위 밖). sources가 빈 이유를 밝힌다"
         }
       }
     },
@@ -429,6 +452,73 @@
         "required": [
           "rubric"
         ]
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "origin": {
+            "properties": {
+              "kind": {
+                "const": "past"
+              }
+            }
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "origin": {
+            "required": [
+              "modeled_on",
+              "number",
+              "label",
+              "answer_from"
+            ],
+            "properties": {
+              "modeled_on": {
+                "minItems": 1,
+                "maxItems": 1
+              }
+            }
+          }
+        }
+      },
+      "else": {
+        "required": [
+          "points"
+        ],
+        "properties": {
+          "sources": {
+            "minItems": 1
+          },
+          "origin": {
+            "not": {
+              "anyOf": [
+                {
+                  "required": [
+                    "number"
+                  ]
+                },
+                {
+                  "required": [
+                    "label"
+                  ]
+                },
+                {
+                  "required": [
+                    "answer_from"
+                  ]
+                },
+                {
+                  "required": [
+                    "no_lecture_source"
+                  ]
+                }
+              ]
+            }
+          }
+        }
       }
     }
   ]

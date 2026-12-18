@@ -14,9 +14,12 @@ Works with agent-based AI tools such as Claude Code, Antigravity, and Codex.
 - **Three layouts:** two-column workbook, mock exam, or plain single column.
 - **More practice sets:** run it again to get a **new set** that avoids repeating earlier problems, or shuffle existing problems into a different set.
 - **Pick a range:** typeset a book from only the problems in a range you choose, such as "weeks 5–8", out of everything you've built up.
-- **Output:** `workbook.pdf` (problems), `solutions.pdf` (answers and explanations), and `summary.pdf` (study summary).
+- **Retypeset past exams:** turn the past exams you already have (scans, photos, mixed layouts) into clean, consistent problem sets with the original wording, fill in missing answers, and add explanations. Print each exam with its original numbering, group past problems by topic, or mix them with new problems for a mock exam. Each retypeset problem is checked side by side against the original page to catch transcription errors.
+- **Output:** three PDFs: problems, answers and explanations, and a study summary. File names carry the course, set, and layout (`microprocessor_mock1_csat_problems.pdf`, `..._solutions.pdf`, `microprocessor_summary.pdf`).
 
 The book is written in the language of your request: ask in English and you get an English book, ask in Korean and you get a Korean one. To choose explicitly, say so: "make the practice book in Korean."
+
+Retypeset past exams are for personal study only. The exam author holds the copyright, so don't share the output.
 
 ## Layouts
 

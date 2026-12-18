@@ -75,6 +75,17 @@
         }
       ]
     },
+    "numbering": {
+      "enum": [
+        "sequential",
+        "original"
+      ],
+      "description": "문제 번호. 없으면 sequential(1부터 차례로). original: 기출 문제는 시험지의 원래 번호(origin.number)를 찍는다. 기출 시험 한 회분을 그대로 묶은 세트에 쓴다"
+    },
+    "show_origin": {
+      "type": "boolean",
+      "description": "기출 문제 옆에 출처(origin.label)를 찍는다. 기출과 예상 문제가 섞인 세트에 쓴다. 없으면 false"
+    },
     "sections": {
       "type": "array",
       "minItems": 1,

@@ -52,7 +52,7 @@
 
 #let foot-line = {
   let note = if "note" in head { head.note } else if names-exam { wb.at("subtitle", default: none) }
-  let counts = (labels.counts)(items.len(), items.map(e => e.q.points).sum(default: 0))
+  let counts = (labels.counts)(items.len(), items.map(e => e.q.at("points", default: 0)).sum(default: 0))
   (note, counts, if mode == "solutions" { labels.solutions }).filter(x => x != none).join([ · ])
 }
 
@@ -141,11 +141,11 @@
   let min-gap = 1.5 * style.size
   let room(i) = 297mm - style.margin-top - style.margin-bottom - if i < style.columns { first-rule - next-rule } else { 0mm }
   context {
-    let heights = items.map(e => measure(width: column-width, question(e.q, e.number)).height + min-gap)
+    let heights = items.map(e => measure(width: column-width, question(e.q, e.number, tag: e.tag)).height + min-gap)
     for (i, col) in pack-columns(items, heights, room).enumerate() {
       if i > 0 { colbreak() }
       for e in col {
-        question(e.q, e.number, section: e.section)
+        question(e.q, e.number, section: e.section, tag: e.tag)
         v(min-gap)
         v(1fr)
       }
@@ -157,7 +157,7 @@
     if mode == "solutions" {
       solution(e.q, e.number, section: e.section)
     } else {
-      question(e.q, e.number, section: e.section)
+      question(e.q, e.number, section: e.section, tag: e.tag)
     }
   }
 }

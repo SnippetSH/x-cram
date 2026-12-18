@@ -13,17 +13,21 @@
 #let labels = (
   ko: (
     exam: "문제", solutions: "정답 및 해설", answer: "정답", model: "모범답안", rubric: "채점 기준",
-    source: "출처", based: "바탕", essay: "서술", blank: "답:", o: "O", x: "X",
+    source: "출처", based: "바탕", essay: "서술", see: "해설 참고", explanation: "해설", blank: "답:", o: "O", x: "X",
     points: p => [\[#p;점\]], paren-points: p => [(#p;점)],
-    origin: (variant: "변형", reconstructed: "복원", new: "신규", fusion: "융합"),
+    origin: (variant: "변형", reconstructed: "복원", new: "신규", fusion: "융합", past: "기출"),
+    answer-from: (given: "시험지 정답", inferred: "추정 정답", unknown: "정답 미확정"),
+    no-source: "강의자료 근거 없음", out-of-scope: "강의 범위 밖",
     exam-paper: "문제지", counts: (n, p) => [#{n}문항 #{p}점], check-title: "확인 사항",
     check-body: "답안지의 해당란에 필요한 내용을 정확히 기입(표기)했는지 확인하시오.",
   ),
   en: (
     exam: "Problems", solutions: "Answers & Explanations", answer: "Answer", model: "Model answer", rubric: "Rubric",
-    source: "Source", based: "Based on", essay: "Essay", blank: "Answer:", o: "T", x: "F",
+    source: "Source", based: "Based on", essay: "Essay", see: "see below", explanation: "Explanation", blank: "Answer:", o: "T", x: "F",
     points: p => [\[#p pts\]], paren-points: p => [(#p points)],
-    origin: (variant: "variant", reconstructed: "reconstructed", new: "new", fusion: "fusion"),
+    origin: (variant: "variant", reconstructed: "reconstructed", new: "new", fusion: "fusion", past: "past exam"),
+    answer-from: (given: "official answer", inferred: "inferred answer", unknown: "answer not confirmed"),
+    no-source: "no lecture source", out-of-scope: "outside lecture scope",
     exam-paper: "Problems", counts: (n, p) => [#n problems, #p points], check-title: "Before you hand in",
     check-body: "Check that every answer is written in the right place.",
   ),
@@ -81,15 +85,23 @@
 
 #let load-question(id) = json("/questions/" + id + ".json")
 
-// 문제집 순서대로 (번호, 섹션 제목, 섹션 첫 문제 여부, 문제)를 펼친다.
+#let is-past(q) = q.origin.kind == "past"
+
+// 문제집 순서대로 (번호, 섹션 제목, 섹션 첫 문제 여부, 문제, 출처 표시)를 펼친다.
+// numbering이 original이면 기출은 시험지의 원래 번호를, show_origin이면 기출 옆에 출처를 찍는다.
 #let entries(wb) = {
   let out = ()
   let n = 0
+  let original = wb.at("numbering", default: "sequential") == "original"
+  let show-origin = wb.at("show_origin", default: false)
   for sec in wb.sections {
     let first = true
     for id in sec.questions {
       n += 1
-      out.push((number: n, section: sec.title, first: first, q: load-question(id)))
+      let q = load-question(id)
+      let number = if original and is-past(q) { q.origin.number } else { n }
+      let tag = if show-origin and is-past(q) { q.origin.label }
+      out.push((number: number, section: sec.title, first: first, q: q, tag: tag))
       first = false
     }
   }
@@ -99,6 +111,9 @@
 // ── 부품 ────────────────────────────────────────────────────
 
 #let id-tag(q) = text(size: 6pt, fill: luma(55%), font: "DejaVu Sans Mono", q.id)
+
+// 기출 출처 표시: [2022-2 중간고사 6번]
+#let origin-tag(label) = text(size: 0.78em, fill: luma(38%))[\[#label\]]
 
 // width가 없으면 SVG에 적힌 크기 그대로(1 단위 = 1pt) 넣고, 단보다 넓을 때만 줄인다.
 // 그래야 그림마다 글자 크기가 같다.
@@ -145,11 +160,12 @@
   if cm > 0 { v(cm * 1cm) }
 }
 
-#let points-tag(q) = if style.points == "paren" { (labels.paren-points)(q.points) } else { (labels.points)(q.points) }
+// 배점이 없는 기출은 아무것도 찍지 않는다.
+#let points-tag(q) = if "points" not in q { none } else if style.points == "paren" { (labels.paren-points)(q.points) } else { (labels.points)(q.points) }
 
 // ── 문제 (문제편) ───────────────────────────────────────────
 
-#let question(q, number, section: none) = block(width: 100%, breakable: false, below: style.gap, {
+#let question(q, number, section: none, tag: none) = block(width: 100%, breakable: false, below: style.gap, {
   // 빌드가 번호 ↔ id ↔ 쪽수 대응표를 뽑을 때 읽는다.
   context [#metadata((id: q.id, number: number, section: section, page: here().page())) <q>]
   grid(
@@ -159,12 +175,12 @@
       // 배점 위치: 발문 앞(workbook, plain) 또는 발문 끝(csat).
       // 발문이 여러 문단이면(코드·표가 뒤따르면) 첫 문단 끝에 붙인다.
       if style.points != "end" {
-        [#points-tag(q)#h(0.3em)]
+        if "points" in q [#points-tag(q)#h(0.3em)]
         markup(q.stem)
       } else {
         let parts = q.stem.split("\n\n")
         markup(parts.first())
-        [#h(0.3em)#box(points-tag(q))] // 배점이 줄 끝에서 쪼개지지 않게
+        if "points" in q [#h(0.3em)#box(points-tag(q))] // 배점이 줄 끝에서 쪼개지지 않게
         if parts.len() > 1 {
           parbreak()
           markup(parts.slice(1).join("\n\n"))
@@ -176,7 +192,13 @@
         choices-block(q)
       }
       answer-space(q)
-      if style.ids { align(right, id-tag(q)) }
+      if tag != none or style.ids {
+        align(right, {
+          if tag != none { origin-tag(tag) }
+          if tag != none and style.ids { h(0.6em) }
+          if style.ids { id-tag(q) }
+        })
+      }
     },
   )
 })
@@ -227,14 +249,26 @@
 
 // 강의자료 출처(파일별로 쪽을 묶는다)와, 바탕이 된 시험 단서가 있으면 그 id를 적는다.
 // "복원"은 한 줄짜리 기억에서 되살린 문제라 실제 출제와 다를 수 있다는 표시다.
+// 기출은 시험 이름과 정답의 출처(시험지 정답 / 추정 / 미확정)를 적는다. 강의 근거가 없으면 그렇다고 적는다.
 #let sources-line(q) = text(size: 7pt, fill: luma(40%))[
   #let files = q.sources.map(s => s.file).dedup()
-  #labels.source: #files.map(f => [#f.replace(regex("\\.[A-Za-z]+$"), "") p.#q.sources.filter(s => s.file == f).map(s => str(s.page)).join(", ")]).join("; ")
-  #let based = q.origin.at("modeled_on", default: ())
-  #if based.len() > 0 [
-    #h(0.6em) #labels.based: #based.join(", ") (#labels.origin.at(q.origin.kind))
-  ]
+  #if files.len() > 0 [
+    #labels.source: #files.map(f => [#f.replace(regex("\\.[A-Za-z]+$"), "") p.#q.sources.filter(s => s.file == f).map(s => str(s.page)).join(", ")]).join("; ")
+  ] else if q.origin.at("no_lecture_source", default: false) [#labels.out-of-scope] else [#labels.no-source]
+  #if is-past(q) [
+    #h(0.6em) #labels.origin.past: #q.origin.label · #labels.answer-from.at(q.origin.answer_from)
+  ] else {
+    let based = q.origin.at("modeled_on", default: ())
+    if based.len() > 0 [
+      #h(0.6em) #labels.based: #based.join(", ") (#labels.origin.at(q.origin.kind))
+    ]
+  }
 ]
+
+// 기출의 정답이 시험지에 있던 것이 아니면 정답 옆에 작게 밝힌다.
+#let answer-note(q) = if is-past(q) and q.origin.answer_from != "given" {
+  text(size: 0.8em, fill: luma(38%))[(#labels.answer-from.at(q.origin.answer_from))]
+}
 
 #let solution(q, number, section: none) = block(width: 100%, below: 1.8em, {
   context [#metadata((id: q.id, number: number, section: section, page: here().page())) <q>]
@@ -244,10 +278,10 @@
     {
       let tag = if style.ids { id-tag(q) }
       if q.type in ("essay", "code") {
-        [*#labels.model* #h(1fr) #tag]
+        [*#labels.model* #h(0.3em) #answer-note(q) #h(1fr) #tag]
         block(above: 0.8em, inset: (left: 0.8em), stroke: (left: 1.5pt + luma(70%)), markup(q.answer.model))
       } else {
-        [*#labels.answer* #h(0.3em) #answer-short(q) #h(1fr) #tag]
+        [*#labels.answer* #h(0.3em) #answer-short(q) #h(0.3em) #answer-note(q) #h(1fr) #tag]
       }
       if "rubric" in q {
         block(above: 0.8em)[
@@ -257,18 +291,25 @@
           ]
         ]
       }
-      block(above: 0.8em, markup(q.explanation))
+      // 채점 기준(목록) 바로 뒤에서는 해설이 그 목록에 이어진 것처럼 보이므로 라벨을 단다
+      if "rubric" in q { block(above: 0.9em, below: 0.5em)[*#labels.explanation*] }
+      block(above: if "rubric" in q { 0.5em } else { 0.8em }, markup(q.explanation))
       figures(q, "explanation")
       sources-line(q)
     },
   )
 })
 
-// 해설편 맨 앞의 빠른 정답표. 칸에 안 들어갈 만큼 긴 답은 본문 해설로 돌린다.
+// 해설편 맨 앞의 빠른 정답표. 칸에 안 들어갈 만큼 긴 답은 본문 해설로 돌린다
+// (서술형은 "서술", 나머지는 "해설 참고"). 정답 미확정 표시 ?는 어느 쪽이든 남긴다.
 #let answer-table(items) = block(width: 100%, below: 1.6em, layout(size => {
   let cells = items.map(e => {
-    let full = [#text(weight: "bold")[#e.number] #h(0.4em) #answer-short(e.q)]
-    if measure(full).width > calc.min(size.width * 0.3, 120pt) { [#text(weight: "bold")[#e.number] #h(0.4em) #labels.essay] } else { full }
+    let unsure = if is-past(e.q) and e.q.origin.answer_from == "unknown" [?]
+    let num = text(weight: "bold")[#e.number]
+    let full = [#num #h(0.4em) #answer-short(e.q)#unsure]
+    if measure(full).width > calc.min(size.width * 0.3, 120pt) {
+      [#num #h(0.4em) #(if e.q.type in ("essay", "code") { labels.essay } else { labels.see })#unsure]
+    } else { full }
   })
   let widest = calc.max(..cells.map(c => measure(c).width)) + 12pt
   let cols = calc.clamp(calc.floor(size.width / widest), 2, 8)

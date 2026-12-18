@@ -30,9 +30,9 @@
 | `angle` | 이 토픽을 어떤 각도로 물었는지 한 줄 ("alias 주소 → word 주소와 bit 번호 역산"). 다음 회차가 겹치지 않게 고르는 데 쓰이므로 **항상 적는다** |
 | `round` | 이 문제를 만든 회차. 처음이면 1 |
 | `variant_of` | (선택) 수치·조건만 바꾼 변형이면 원래 문제의 id |
-| `points` | 배점. 시험 단서의 배점 체계를 따른다 |
-| `sources` | 정답의 근거가 되는 강의자료 쪽. 하나 이상. 파일 이름은 `input/lectures/`의 것 그대로 |
-| `origin.kind` | `variant` / `reconstructed` / `new` / `fusion` ([generate.md](generate.md)) |
+| `points` | 배점. 시험 단서의 배점 체계를 따른다 (기출은 시험지에 배점이 없으면 생략) |
+| `sources` | 정답의 근거가 되는 강의자료 쪽. 하나 이상. 파일 이름은 `input/lectures/`의 것 그대로 (기출은 근거가 없으면 빈 배열) |
+| `origin.kind` | `variant` / `reconstructed` / `new` / `fusion` ([generate.md](generate.md)), 기출을 원문 그대로 옮긴 것은 `past` ([past.md](past.md). `number`, `label`, `answer_from`이 더 붙는다) |
 | `origin.modeled_on` | 바탕이 된 시험 단서 id (`exam_evidence.json`에 있는 것만) |
 | `status` | 새로 쓸 때는 `"draft"`. `verified` / `flagged`는 검증 도구가 붙인다 |
 | `rev` | 1에서 시작. 내용을 고칠 때마다 +1 |
@@ -72,6 +72,8 @@
 
 - 소문항 (a), (b), (c)가 있는 문제는 `essay`로 쓰고 소문항마다 `rubric` 항목을 둔다.
 - `short`의 `accept`에는 표기만 다른 정답을 넣는다 (`0x7`, `7`). 자동 채점이 공백·기호·대소문자 차이는 무시한다.
+  `accept`에 없는 표기는 맞아도 "판정 필요"로 돌아가 손이 가므로 넉넉히 적는다: 16진수 구분자(`0x4001_0050` / `0x40010050`),
+  단위 유무, 같은 뜻의 말("bit 7" / "7번 비트"), 순서가 상관없는 답의 다른 순서.
 - 주소나 16진수 값을 묻는 문제는 `calc`가 아니라 `short`로 쓴다.
 - `params`의 16진수 값은 문자열로 넣고(`"0x42000A0C"`) 스크립트에서 `int(값, 16)`으로 읽는다.
 - `solution_check` 스크립트는 `xcram verify recompute`가 실행한다. 문제의 `params`와 `answer`를 읽을 수 있다.
@@ -125,6 +127,7 @@ JSON 문자열 안에서 빈 줄로 띄운 뒤 백틱 세 개로 감싼다. 줄�
 
 **발문의 첫 문단은 그것만으로 완결된 문장으로 쓴다.** `csat` 스타일은 배점을 첫 문단 끝에 붙인다.
 코드·표·조건 목록은 빈 줄(`\n\n`) 뒤에 둔다.
+학생이 채울 빈 칸만 있는 열을 `#table`로 만들지 않는다 (특히 csat에서 빈 열이 어색하게 찍힌다). 채울 것은 소문항 목록(a. b. c.)으로 묻는다.
 
 **표**: `#table(columns: 3, [주소], [값], [설명], [`0x00`], [`0x20004000`], [MSP 초기값])`
 
