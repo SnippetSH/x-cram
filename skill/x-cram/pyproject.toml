@@ -1,6 +1,6 @@
 [project]
 name = "x-cram"
-version = "0.3.0"
+version = "0.4.0"
 description = "강의자료 + 시험 단서 → 요약집과 예상 문제집 (Typst)"
 requires-python = ">=3.11"
 dependencies = [
