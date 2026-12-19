@@ -13,7 +13,7 @@ Two agent skills for exam prep. They work with agent-based AI tools such as Clau
 
 - **Summary:** condenses your lecture materials, focusing on what past exams actually covered.
 - **New problems:** studies the question types, wording, and point values of past exams, then writes **new problems** in the same style, with answers and explanations.
-- **No past exams needed:** a few lines of notes from students who took the course are enough to go on. With nothing at all, it focuses on the topics your lectures spend the most time on.
+- **No past exams needed:** a few lines of notes from students who took the course are enough to go on. With nothing at all, it focuses on the topics your lectures spend the most time on. And with past exams but no lecture materials, it writes new problems within the topics those exams covered.
 - **Verification:** a problem has to pass **verification** before it is marked "verified" in the book.
 - **Three layouts:** two-column workbook, mock exam, or plain single column.
 - **More practice sets:** run it again to get a **new set** that avoids repeating earlier problems, or shuffle existing problems into a different set.

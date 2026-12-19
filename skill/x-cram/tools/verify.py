@@ -42,6 +42,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from typst_env import SKILL, WORKDIR, common_args, pick_font, require_typst, resolve_style, run, sync_templates, typst  # noqa: E402
 from validate import Course, content_hash, load_course  # noqa: E402
+from validate import has_lectures as _has_lectures  # noqa: E402
 
 METHODS = ("blind_solve", "source_support", "rubric", "recompute", "execute", "figure_check", "transcription")
 
@@ -65,6 +66,8 @@ def required_methods(q: dict, profile: dict | None = None) -> list[str]:
     else:
         override = (profile or {}).get("verification", {}).get(q["type"])
         methods = list(override) if override else list(DEFAULT_METHODS[q["type"]])
+        if not q["sources"]:  # 강의 근거가 없는 예상 문제(기출 전용 과목, 강의 범위 밖): 대조할 강의 쪽이 없다
+            methods = [m for m in methods if m != "source_support"]
     if "solution_check" in q:
         m = "recompute" if q["type"] == "calc" else "execute"
         if m not in methods:
@@ -119,8 +122,7 @@ def _carried(course: Course, q: dict, results: dict) -> dict:
 
 
 def has_lectures(course: Course) -> bool:
-    d = course.path / "input" / "lectures"
-    return d.is_dir() and any(p.is_file() and not p.name.startswith(".") for p in d.iterdir())
+    return _has_lectures(course.path)
 
 
 def ledger_path(course: Course) -> Path:

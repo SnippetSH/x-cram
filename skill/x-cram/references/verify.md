@@ -8,6 +8,7 @@
 | `essay` | `blind_solve`, `rubric`, `source_support` |
 | `solution_check`가 있으면 | + `recompute`(계산) 또는 `execute`(그 밖) |
 | `figures`가 있으면 | + `figure_check` |
+| `sources`가 빈 예상 문제 (강의자료 없는 과목, 강의 범위 밖) | 위 조합에서 `source_support`를 뺀다 |
 | 기출 (`origin.kind: "past"`) | 위 표 대신 `transcription`(원문 대조) + 정답을 확정했으면 `blind_solve` + 서술형이면 `rubric` + `sources`가 있으면 `source_support`. 판정도 다르다: [past.md](past.md) 5절 |
 
 ```bash

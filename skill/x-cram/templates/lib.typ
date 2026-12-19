@@ -247,6 +247,9 @@
   }
 }
 
+// 시험 문항 id → 읽을 수 있는 출처 ("2022-2 중간고사 6번"). 빌드가 work/exam_evidence.json에서 만들어 .xcram/에 둔다.
+#let evidence-labels = json("/.xcram/evidence-labels.json").at(lang, default: (:))
+
 // 강의자료 출처(파일별로 쪽을 묶는다)와, 바탕이 된 시험 단서가 있으면 그 id를 적는다.
 // "복원"은 한 줄짜리 기억에서 되살린 문제라 실제 출제와 다를 수 있다는 표시다.
 // 기출은 시험 이름과 정답의 출처(시험지 정답 / 추정 / 미확정)를 적는다. 강의 근거가 없으면 그렇다고 적는다.
@@ -258,7 +261,7 @@
   #if is-past(q) [
     #h(0.6em) #labels.origin.past: #q.origin.label · #labels.answer-from.at(q.origin.answer_from)
   ] else {
-    let based = q.origin.at("modeled_on", default: ())
+    let based = q.origin.at("modeled_on", default: ()).map(id => evidence-labels.at(id, default: id))
     if based.len() > 0 [
       #h(0.6em) #labels.based: #based.join(", ") (#labels.origin.at(q.origin.kind))
     ]

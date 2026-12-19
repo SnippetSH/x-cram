@@ -6,6 +6,7 @@
 
 from __future__ import annotations
 
+import json
 import shutil
 import subprocess
 import sys
@@ -68,7 +69,37 @@ def sync_templates(course: Path) -> Path:
     for stale in dest.glob("*.typ"):
         if stale.name not in wanted:
             stale.unlink()
+    _write_if_changed(dest / "evidence-labels.json", json.dumps(evidence_labels(course), ensure_ascii=False, indent=1))
     return dest
+
+
+def _write_if_changed(path: Path, text: str) -> None:
+    if not path.is_file() or path.read_text(encoding="utf-8") != text:
+        path.write_text(text, encoding="utf-8")
+
+
+def evidence_labels(course: Path) -> dict:
+    """시험 문항 id → 사람이 읽는 출처 ('2022-2 중간고사 6번'), 언어별. 해설편의 "바탕:"에 id 대신 찍는다."""
+    from past import short_label
+
+    try:
+        ev = json.loads((course / "work" / "exam_evidence.json").read_text(encoding="utf-8"))
+        sources = {s["id"]: s for s in ev["sources"]}
+        items = ev["items"]
+    except (OSError, ValueError, KeyError, TypeError):
+        return {"ko": {}, "en": {}}
+    out: dict[str, dict[str, str]] = {"ko": {}, "en": {}}
+    for lang in out:
+        for item in items:
+            src = sources.get(item.get("source"))
+            if not src:
+                continue
+            if item.get("number"):
+                out[lang][item["id"]] = short_label(src, str(item["number"]), lang)
+            else:  # 후기에서 옮긴 문항: 번호가 없다
+                head = short_label(src, "", lang).rsplit(" ", 1)[0]
+                out[lang][item["id"]] = f"{head} ({'recalled' if lang == 'en' else '후기'})"
+    return out
 
 
 def _has_fonts(directory: Path) -> bool:

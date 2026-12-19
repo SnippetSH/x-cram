@@ -8,6 +8,8 @@
 문제집 점검(lint): 근거로 적은 강의 쪽이 실제로 있는지, 빈 해설·정답, 배점이 일부에만 있는지, 기출 번호 겹침,
       토픽 지도의 가중치와 문제 수가 어긋나는 곳, 만든 문제가 기출 원문과 거의 같은지(복붙).
 시험 단서(work/exam_evidence.json): 스키마, id 중복, 출처 참조, 문제의 modeled_on 참조.
+예상 문제의 근거: 강의자료가 있으면 sources(강의 쪽), 강의자료가 없는 과목(기출 전용)이면 기출 문항
+      (변형·복원은 modeled_on의 원문·기억 문항, 신규·융합은 토픽 지도에서 그 토픽의 evidence에 든 문항).
 기출(origin.kind past): 원문 문항을 가리키는지, 옮긴 글이 원문과 얼마나 같은지, 출처 표시가 맞는지.
 Typst 문법은 build.py가 문제별 컴파일로 본다. 문제가 아직 없는 과목도 검사할 수 있다.
 """
@@ -201,6 +203,7 @@ def load_course(course_path: Path, set_name: str | None = None) -> Course:
     _check_workbook(course)
     _load_evidence(course)
     _check_past(course)
+    _check_made_basis(course)
     _check_topics(course)
     _lint(course)
     return course
@@ -405,6 +408,63 @@ def _check_past(course: Course) -> None:
         elif ratio < PAST_SIMILARITY_WARN:
             course.warnings.append(
                 f"{qid}: 발문·보기가 시험지 원문({ref})과 조금 다르다 (유사도 {ratio:.2f}). 표기 차이가 아니면 원문대로 되돌린다"
+            )
+
+
+def has_lectures(course_path: Path) -> bool:
+    """강의자료가 하나라도 있는가. 없으면 기출 전용 과목이다 (예상 문제의 근거가 기출 문항이다)."""
+    d = course_path / "input" / "lectures"
+    return d.is_dir() and any(p.is_file() and not p.name.startswith(".") for p in d.iterdir())
+
+
+def _check_made_basis(course: Course) -> None:
+    """예상 문제(기출이 아닌 것)의 근거.
+
+    강의자료가 있는 과목: sources(강의 쪽)가 있어야 한다. 찾아봤지만 강의 범위 밖이면 origin.no_lecture_source.
+    강의자료가 없는 과목(기출 전용): sources 없이 기출 문항을 근거로 삼는다.
+      변형·복원(variant, reconstructed): modeled_on에 시험 문항(items)이 하나 이상
+      신규·융합(new, fusion): 기출에 나온 토픽 안에서만. 토픽 지도에서 그 토픽의 evidence에 시험 문항이 있어야 한다
+    """
+    made = {qid: q for qid, q in sorted(course.questions.items()) if not is_past(q)}
+    if not made:
+        return
+    lectures = has_lectures(course.path)
+    item_ids = {x["id"] for x in course.evidence["items"]} if course.evidence else set()
+    try:
+        topics = json.loads((course.path / "work" / "topic_map.json").read_text(encoding="utf-8")).get("topics", [])
+        topic_items = {t["id"]: [e for e in t.get("evidence", []) if e in item_ids] for t in topics if isinstance(t, dict) and "id" in t}
+    except (OSError, json.JSONDecodeError, AttributeError):
+        topic_items = None
+    for qid, q in made.items():
+        flagged_out = q["origin"].get("no_lecture_source")
+        if q["sources"]:
+            if flagged_out:
+                course.warnings.append(f"{qid}: origin.no_lecture_source가 true인데 sources가 있다. 둘 중 하나를 고친다")
+            continue
+        if lectures and not flagged_out:
+            course.errors.append(
+                f"{qid}: 강의자료 근거(sources)가 없다. 강의 쪽을 단다. 찾아봤지만 강의 범위 밖이면 origin.no_lecture_source를 true로 둔다"
+            )
+            continue
+        if lectures:
+            continue  # 강의 범위 밖으로 확인한 문제 (기출 전용일 때 만든 문제에 나중에 강의자료가 더해진 경우)
+        # 기출 전용: 근거는 기출 문항
+        if PLACEHOLDER in q["topic"]:
+            continue
+        kind = q["origin"]["kind"]
+        if not item_ids:
+            course.errors.append(f"{qid}: 강의자료도 시험 문항(work/exam_evidence.json의 items)도 없어 근거로 삼을 것이 없다")
+        elif kind in ("variant", "reconstructed"):
+            if not any(ref in item_ids for ref in q["origin"].get("modeled_on", [])):
+                course.errors.append(
+                    f"{qid}: 강의자료가 없는 과목의 {kind} 문제는 바탕이 된 시험 문항을 origin.modeled_on에 적는다 (그 문항이 근거다)"
+                )
+        elif topic_items is None:
+            course.errors.append(f"{qid}: 강의자료가 없는 과목의 {kind} 문제는 토픽 지도(work/topic_map.json)로 기출 토픽인지 본다. 지도가 없다")
+        elif not topic_items.get(q["topic"]):
+            course.errors.append(
+                f"{qid}: 강의자료가 없는 과목에서는 기출에 나온 토픽 안에서만 {kind} 문제를 낸다. "
+                f"토픽 '{q['topic']}'의 evidence에 시험 문항이 없다"
             )
 
 

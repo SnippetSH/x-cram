@@ -205,7 +205,7 @@
           }
         }
       },
-      "description": "정답·해설의 근거가 되는 강의자료 쪽. 기출이 아니면 하나 이상. 기출은 강의 범위 밖이거나 강의자료가 없으면 빈 배열"
+      "description": "정답·해설의 근거가 되는 강의자료 쪽. 강의자료가 있는 과목에서 기출이 아니면 하나 이상. 비어도 되는 것: 기출이 강의 범위 밖이거나 강의자료가 없을 때, 강의자료 없는 과목(기출 전용)의 예상 문제 (validate가 기출 근거를 본다)"
     },
     "origin": {
       "type": "object",
@@ -251,7 +251,7 @@
         },
         "no_lecture_source": {
           "type": "boolean",
-          "description": "past: 강의자료를 찾아봤지만 이 문항의 근거가 될 쪽이 없다 (강의 범위 밖). sources가 빈 이유를 밝힌다"
+          "description": "강의자료를 찾아봤지만 이 문제의 근거가 될 쪽이 없다 (강의 범위 밖). sources가 빈 이유를 밝힌다"
         }
       }
     },
@@ -489,9 +489,6 @@
           "points"
         ],
         "properties": {
-          "sources": {
-            "minItems": 1
-          },
           "origin": {
             "not": {
               "anyOf": [
@@ -508,11 +505,6 @@
                 {
                   "required": [
                     "answer_from"
-                  ]
-                },
-                {
-                  "required": [
-                    "no_lecture_source"
                   ]
                 }
               ]

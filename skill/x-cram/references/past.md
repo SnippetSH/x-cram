@@ -163,6 +163,8 @@ xcram build <과목 폴더> --set past-2022-2-mid --style plain  # 이번만 다
 ## 7. 강의자료가 나중에 더해졌을 때
 
 기출만 정리해 둔 폴더에 강의자료를 넣으면(예상 문제를 만들기 전에도), 강의자료 없이 쓴 기출 해설에 강의 근거를 채운다.
+강의자료 없이 만든 예상 문제([generate.md](generate.md) 5절)도 같은 절차로 근거를 채운다. 강의자료가 생기면 `sources`가 빈 예상 문제를
+`validate`가 오류로 알리므로 빌드 전에 끝낸다 (범위 밖이면 `origin.no_lecture_source`를 `true`로 둔다).
 그래야 해설이 강의 표현을 따르고, 해설편의 "강의자료 근거 없음"이 사라지고, `draw --lectures` 범위에도 들어간다.
 
 1. 추출과 토픽 지도를 [analyze.md](analyze.md)대로 갱신한다 (기존 토픽 id는 그대로).

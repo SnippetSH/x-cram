@@ -299,7 +299,7 @@ def graph_findings(c) -> list[str]:
     linked = {dst for _, dst, _ in lecture_links}
     solved = {dst for src, rel, dst, _ in c.links if rel == "solves"}
     orphans = [x["id"] for x in ev["items"] if x["fidelity"] == "full" and x["id"] not in linked]
-    if orphans:
+    if orphans and input_sources(c.course, ("lectures",)):  # 강의자료가 없는 과목(기출 전용)은 이을 강의 쪽이 없다
         found.append(f"강의 쪽에 이어지지 않은 시험지 문항 {len(orphans)}개: {', '.join(orphans[:12])}" + (" …" if len(orphans) > 12 else "")
                      + "  (범위 밖이 아니면 잇는다: xcram link <과목 폴더> suggest)")
     only_solved = [i for i in orphans if i in solved]
