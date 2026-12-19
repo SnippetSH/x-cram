@@ -100,6 +100,8 @@
   - `calc`: `params`로 답을 다시 계산해 **마지막 줄에 숫자만** 출력한다. 도구가 `answer.value`와 대조한다.
     예시: `examples/demo/assets/q-0003/check.py`
   - `answer.math`가 있는 문제(`short`도): **마지막 줄에 식**을 출력한다 (`print(sp.sqrt(2)/2)`, `print((1, -2, 3))`). 도구가 `math`와 수식 동치로 대조한다.
+    SymPy 객체를 그대로 `print`해도 된다: `Eq(lhs, rhs)`, `Matrix(...)`, `Point3D(...)`, `FiniteSet(...)`, `Line3D(...)`, `Plane(...)`.
+    `f"{lhs} = {rhs}"`처럼 글로 바꿀 필요가 없다.
     스크립트에서 SymPy를 쓸 수 있다 (`import sympy as sp`). 정답 식을 그대로 찍지 말고 `params`에서 다시 풀어 찍는다.
   - 그 밖의 유형: `params`로 답을 다시 계산하고 `answer`와 비교해 다르면 `assert`로 실패한다. 조용히 끝나면 통과.
 

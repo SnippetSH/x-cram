@@ -18,6 +18,8 @@ form (없으면 답의 꼴로 정한다):
 식 쓰는 법: SymPy 문법에 가깝게. x^2 와 x**2 둘 다 된다. 곱셈 기호는 빼도 된다 (2x, 3sin(x)).
 sqrt, exp, log(자연로그, ln도 된다), sin, cos, tan, asin(arcsin), atan(arctan), pi(π), E(e의 거듭제곱은 exp나 E**x), 허수 단위 I.
 
+SymPy 객체를 print한 꼴도 읽는다: Eq(lhs, rhs), Matrix([...]), Point3D(...), FiniteSet(...), Line3D(...), Plane(...).
+
 판정은 같다 / 다르다 / 모른다(읽지 못함)다. "모른다"는 사람이(에이전트가) 보고 정한다.
 """
 
@@ -115,10 +117,51 @@ def _strip_brackets(s: str) -> str | None:
     return s[1:-1]
 
 
+# 확인 스크립트가 SymPy 객체를 그대로 print한 꼴: Eq(x + 2*y, 3), Matrix([[1], [2], [3]]), FiniteSet(2, -3),
+# Point3D(1, 2, 3), Line3D(Point3D(...), Point3D(...)), Plane(Point3D(...), (a, b, c))
+_SYMPY_REPR = re.compile(r"^\s*(Eq|Equality|Matrix|ImmutableMatrix|ImmutableDenseMatrix|MutableDenseMatrix|FiniteSet|Tuple|"
+                         r"Point|Point2D|Point3D|Line|Line2D|Line3D|Plane|Set|frozenset)\s*\(")
+
+
+def sympy_object(text):
+    """SymPy 객체를 print한 글이면 그 객체, 아니면 None."""
+    if not isinstance(text, str) or not _SYMPY_REPR.match(text):
+        return None
+    import sympy as sp
+
+    names = {n: getattr(sp, n) for n in ("Eq", "Matrix", "ImmutableMatrix", "ImmutableDenseMatrix", "MutableDenseMatrix", "FiniteSet",
+                                         "Tuple", "Point", "Point2D", "Point3D", "Line", "Line2D", "Line3D", "Plane",
+                                         "sqrt", "Rational", "Integer", "Float", "pi", "E", "I", "exp", "log", "sin", "cos", "tan",
+                                         "asin", "acos", "atan", "Symbol", "oo")}
+    names["Equality"] = sp.Eq
+    names["Set"] = sp.FiniteSet
+    names["frozenset"] = lambda *a: sp.FiniteSet(*(a[0] if len(a) == 1 else a))
+    try:
+        from sympy.parsing.sympy_parser import convert_xor, parse_expr, standard_transformations
+
+        return parse_expr(text.strip(), local_dict=names, transformations=standard_transformations + (convert_xor,), evaluate=True)
+    except Exception:
+        return None
+
+
+def _object_items(obj) -> list | None:
+    """SymPy 객체의 성분 (벡터·점·모임)."""
+    import sympy as sp
+
+    if isinstance(obj, sp.MatrixBase):
+        return list(obj)
+    if isinstance(obj, (sp.Tuple, sp.Point, sp.FiniteSet, tuple, list, set, frozenset)):
+        return [sp.sympify(v) for v in obj]
+    return None
+
+
 def parse_items(text) -> list:
-    """여러 값: JSON 배열, '{a, b}', '(a, b, c)', 'a, b' → 식의 목록."""
+    """여러 값: JSON 배열, '{a, b}', '(a, b, c)', 'a, b', SymPy 객체(Matrix, FiniteSet, Point3D) → 식의 목록."""
     if isinstance(text, (list, tuple)):
         return [parse(str(t)) for t in text]
+    obj = sympy_object(text)
+    if obj is not None and (items := _object_items(obj)) is not None:
+        return items
     s = str(text).strip().strip("$").strip()
     s = re.sub(r"^[A-Za-z]\w*\s*=\s*(?=[\[({<⟨])", "", s)  # "x = {1, 2}", "v = (1,2,3)"
     inner = _strip_brackets(s)
@@ -130,7 +173,15 @@ def parse_items(text) -> list:
 
 
 def _equation(text: str):
-    """'lhs = rhs' → lhs - rhs. 등호가 없으면 식 = 0으로 본다."""
+    """'lhs = rhs' → lhs - rhs. 등호가 없으면 식 = 0으로 본다. Eq(lhs, rhs)와 Plane(...)도 읽는다."""
+    obj = sympy_object(text)
+    if obj is not None:
+        import sympy as sp
+
+        if isinstance(obj, sp.Equality):
+            return obj.lhs - obj.rhs
+        if isinstance(obj, sp.Plane):
+            return obj.equation(*sp.symbols("x y z"))
     s = str(text)
     if "==" in s:
         s = s.replace("==", "=")
@@ -277,7 +328,12 @@ _SPACE = ("x", "y", "z")
 def parse_line(text) -> tuple[list, list]:
     """공간의 직선 → (한 점, 방향)."""
     import sympy as sp
+    from sympy.geometry.line import LinearEntity
 
+    obj = sympy_object(text)
+    if obj is not None and isinstance(obj, LinearEntity):
+        p1, p2 = obj.points
+        return list(p1), [b - a for a, b in zip(p1, p2)]
     s = str(text).strip().strip("$").strip()
     s = re.sub(r"^\s*(r\s*\(\s*[a-z]\s*\)|\(\s*x\s*,\s*y\s*,\s*z\s*\)|\[\s*x\s*,\s*y\s*,\s*z\s*\]|<\s*x\s*,\s*y\s*,\s*z\s*>)\s*=\s*", "", s)
     x, y, z = sp.symbols("x y z")
@@ -355,6 +411,18 @@ def guess_form(text) -> str:
     if isinstance(text, (list, tuple)):
         return "set"
     s = str(text).strip().strip("$").strip()
+    obj = sympy_object(s)
+    if obj is not None:
+        import sympy as sp
+        from sympy.geometry.line import LinearEntity
+
+        if isinstance(obj, (sp.Equality, sp.Plane)):
+            return "equation"
+        if isinstance(obj, LinearEntity):
+            return "line"
+        if isinstance(obj, sp.FiniteSet):
+            return "set"
+        return "tuple"
     if s.count("=") >= 2 or re.search(r"\)\s*\+\s*[a-z]\s*\*?\s*[(<\[]", s):
         return "line"
     if "=" in s and not re.match(r"^[A-Za-z]\w*\s*=\s*[\[({<]", s):
@@ -370,7 +438,10 @@ def guess_form(text) -> str:
 
 def equivalent(got, want, form: str | None = None) -> tuple[bool | None, str]:
     """(같은가, 까닭). 같은가: True / False / None(모른다)."""
-    form = form or guess_form(want)
+    if not form:
+        form = guess_form(want)
+        if form == "tuple" and guess_form(got) == "line":
+            form = "line"  # 확인 스크립트가 Line3D를 찍었고 정답은 매개변수 꼴 (1+4t, …)
     try:
         if form == "expr":
             decimal = re.fullmatch(r"\s*-?\d+\.(\d+)\s*", str(got))
