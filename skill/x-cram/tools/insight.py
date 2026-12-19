@@ -479,9 +479,10 @@ def cmd_skeleton(argv: list[str]) -> int:
                 for p in scan[:12])
             out(f"  글 층이 없거나 읽을 수 없는 쪽 {len(scan)}개: 이미지를 보고 문항을 옮긴다 ({folder}/)")
             out(f"    {shown}" + (" …" if len(scan) > 12 else ""))
-            checks = [p["page"] for p in scan if p.get("rotation_check")]
+            checks = [p["page"] for p in (src.pages or []) if p.get("orientation_check")]
             if checks:
-                out(f"    방향을 추정해 세운 쪽 {', '.join(map(str, checks))}: 거꾸로면 xcram extract <과목 폴더> --rotate {src.path.name}:<쪽>=180")
+                out(f"    방향을 먼저 확인할 쪽 {', '.join(map(str, checks))}: {folder}/pages.png를 보고 "
+                    f"xcram extract <과목 폴더> --rotate {src.path.name}:<쪽>=<원래 모습에서 시계 방향 각도>")
         if not rows and len(scan) < len(texts):
             out("  문항 번호를 찾지 못했다 (번호 표시가 다르다). 쪽 이미지를 보고 옮긴다.")
         for r in rows:

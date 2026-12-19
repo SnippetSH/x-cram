@@ -3,7 +3,7 @@
 
     xcram extract <과목 폴더>
     xcram extract <과목 폴더> --force     # 이미 뽑은 것도 다시
-    xcram extract <과목 폴더> --rotate 시험.pdf:3=180   # 3쪽 이미지를 지금보다 시계 방향으로 180° 더 돌린다 (기억해 둔다)
+    xcram extract <과목 폴더> --rotate 시험.pdf:1-4=90   # 1~4쪽을 원래 모습에서 시계 방향으로 90° 돌려 세운다 (기억해 둔다)
     xcram dupes <과목 폴더>               # 파일끼리 같은 쪽 (합본과 낱개 파일, 같은 시험의 다른 스캔)
 
 input/lectures, input/exams, input/solutions(교수 풀이) 아래의 파일마다 work/extracted/<분류>/<파일 이름>/ 을 만든다.
@@ -12,13 +12,15 @@ input/lectures, input/exams, input/solutions(교수 풀이) 아래의 파일마�
   pNNN-L.png, pNNN-R.png   2단 시험지(시험 자료·풀이)의 왼쪽 단과 오른쪽 단. 읽는 순서대로 보면 된다
   index.json    쪽별 글자 수, 그림 수, 글이 적은 쪽 표시, 뽑힌 글이 깨진 쪽 표시(garbled),
                 쪽 지문(hash: 원본이 바뀌면 달라진 쪽만 알 수 있다), 그림 지문(figs: 같은 그림이 다른 자료에 또 나오는지),
-                스캔 쪽(scanned), 돌려 세운 각도(rotated, 추정이면 rotation_check), 2단(columns, split),
+                스캔 쪽(scanned), 읽을 수 없는 글 층(unreadable), 돌려 세운 각도(rotated, 정해 둔 것이면 turn_fixed),
+                먼저 볼 쪽(orientation_check), 쪽 크기(size), 2단(columns, split),
                 생김새 지문(look: 파일끼리 같은 쪽 찾기)
 
 스캔본 돕기 (OCR은 하지 않는다. 글이 없는 쪽은 에이전트가 이미지로 읽는다):
   - 시험 자료·풀이의 쪽 이미지는 강의자료보다 해상도를 높인다 (--exam-ppi, 기본 200)
-  - 쪽이 옆으로 누웠으면 바로 세워 저장한다. 글이 있는 쪽은 글줄 방향으로 정확히, 스캔 쪽은 줄 밀도로
-    90° 누운 것만 알 수 있어 한쪽으로 세우고 rotation_check를 단다 (거꾸로면 --rotate 파일:쪽=180)
+  - 글 층이 있는 쪽은 글줄 방향으로 바로 세운다. 스캔은 스스로 돌리지 않는다 (줄 모양 짐작은 실제 스캔에서 틀렸다).
+    대신 스캔이 든 파일마다 쪽 모음(pages.png)을 만들고, 다른 시험지와 가로세로가 반대인 쪽을 먼저 볼 쪽으로 표시한다.
+    방향은 --rotate 파일:쪽=각도 (원래 모습에서 시계 방향 절대 각도)로 정한다
   - 2단 시험지는 단 사이의 빈 띠를 찾아 단마다 잘라 두고, 글은 왼쪽 단 → 오른쪽 단 순서로 all.txt에 적는다
   - 다 뽑은 뒤 파일끼리 같은 쪽을 알린다 (xcram dupes와 같다)
 
@@ -142,86 +144,6 @@ def text_angle(page) -> int | None:
         return None
     angle, n = max(weight.items(), key=lambda kv: kv[1])
     return angle if n >= 0.6 * total else None
-
-
-def _empty_share(profile, lo: int, hi: int) -> float:
-    part = profile[lo:hi]
-    return float((part <= 0.002).mean()) if len(part) else 0.0
-
-
-def lies_sideways(gray) -> bool:
-    """글줄이 세로로 서 있는가 (쪽이 90° 누움). 가로 글줄이면 줄 사이 빈 띠가 쪽 너비를 다 가로지르므로
-    빈 가로줄이 많고 빈 세로줄은 적다 (글자 사이 틈은 줄마다 자리가 달라 쪽 높이를 다 가로지르지 못한다).
-    90°인지 270°인지는 알 수 없다."""
-    import numpy as np
-
-    ink = gray < 128
-    # 쪽을 길게 가로지르는 줄(단 구분선, 머리 밑줄, 표 테두리)은 빈 띠를 가리므로 빼고 센다
-    ink = ink[:, ink.mean(axis=0) < 0.5]
-    ink = ink[ink.mean(axis=1) < 0.5]
-    ys, xs = np.flatnonzero(ink.any(axis=1)), np.flatnonzero(ink.any(axis=0))
-    if len(ys) < 10 or len(xs) < 10:
-        return False
-    rows = _empty_share(ink.mean(axis=1), ys[0], ys[-1] + 1)
-    cols = _empty_share(ink.mean(axis=0), xs[0], xs[-1] + 1)
-    return cols > rows + 0.1 and cols > 1.5 * rows
-
-
-def _line_edges(ink) -> tuple[list[int], list[int]]:
-    """글줄마다 잉크가 시작하는 열과 끝나는 열."""
-    import numpy as np
-
-    rows = ink.mean(axis=1) > 0.004
-    starts, ends = [], []
-    y = 0
-    while y < len(rows):
-        if not rows[y]:
-            y += 1
-            continue
-        top = y
-        while y < len(rows) and rows[y]:
-            y += 1
-        cols = np.flatnonzero(ink[top:y].any(axis=0))
-        if len(cols):
-            starts.append(int(cols[0]))
-            ends.append(int(cols[-1]))
-    return starts, ends
-
-
-def upside_down(gray) -> bool | None:
-    """가로 글줄이 거꾸로 섰는가. 글은 왼쪽 끝이 가지런하고(왼쪽 맞춤, 문항 번호) 오른쪽 끝이 들쭉날쭉하다.
-    단마다 줄이 시작하는 곳과 끝나는 곳의 흩어짐을 견준다. 줄이 적거나 차이가 뚜렷하지 않으면 None (모른다).
-    양쪽 맞춤 글은 두 끝이 다 가지런해 모른다."""
-    import numpy as np
-
-    ink = gray < 128
-    ink = ink[:, ink.mean(axis=0) < 0.5]  # 세로 구분선 빼기
-    w = ink.shape[1]
-    split = gutter(gray)
-    parts = [ink[:, : int(split * w)], ink[:, int(split * w):]] if split else [ink]
-    left = right = 0.0
-    lines = 0
-    for part in parts:
-        starts, ends = _line_edges(part)
-        if len(starts) < 4:
-            continue
-        lines += len(starts)
-
-        def spread(xs) -> float:
-            xs = np.asarray(xs, dtype=float)
-            return float(np.median(np.abs(xs - np.median(xs))))
-
-        left += spread(starts) * len(starts)
-        right += spread(ends) * len(starts)
-    if lines < 8:
-        return None
-    left, right = left / lines, right / lines
-    margin = 0.03 * gray.shape[1]
-    if right < 0.35 * left and left - right > margin:
-        return True
-    if left < 0.35 * right and right - left > margin:
-        return False
-    return None
 
 
 def _bands(ink) -> list[tuple[int, int]]:
@@ -357,29 +279,19 @@ def extract_pdf(src: Path, out: Path, ppi: int, paper: bool = False, fixed: dict
         for i, page in enumerate(doc, 1):
             text = page.get_text().strip()
             scanned = is_scanned(page)
-            # 바로 세우기: 원래 보이는 모습에서 시계 방향으로 몇 도 돌릴지
-            guessed = False
+            # 바로 세우기: PDF를 열면 보이는 모습에서 시계 방향으로 몇 도 돌릴지.
+            # 글 층이 있는 쪽만 글줄 방향으로 스스로 정한다. 스캔은 줄 모양으로 짐작하면 틀리므로(실제 스캔에서 정상 쪽을
+            # 눕히고 틀린 방향을 확정했다) 돌리지 않고, 에이전트가 쪽 모음 이미지를 보고 --rotate로 정한다.
+            suspect = False
+            angle = text_angle(page)
             if i in fixed:
                 turn = fixed[i] % 360
+            elif angle is not None and not scanned:
+                turn = (-(angle + page.rotation)) % 360
             else:
-                angle = text_angle(page)
-                if angle is not None:
-                    turn = (-(angle + page.rotation)) % 360
-                elif scanned:
-                    # 글이 없는 스캔: 누웠으면 세우고, 줄 끝이 가지런한 쪽으로 위아래를 정한다
-                    sideways = lies_sideways(_gray(page))
-                    turn = 270 if sideways else 0
-                    if turn:
-                        page.set_rotation((page.rotation + turn) % 360)
-                    flipped = upside_down(_gray(page))
-                    if flipped:
-                        page.set_rotation((page.rotation + 180) % 360)
-                        turn = (turn + 180) % 360
-                    page.set_rotation((page.rotation - turn) % 360)  # 아래에서 한꺼번에 돌린다
-                    # 누운 것만 알고 위아래를 모르거나, 줄 끝 모양만 보고 뒤집었으면 에이전트가 이미지로 확인한다
-                    guessed = (sideways and flipped is None) or bool(flipped)
-                else:
-                    turn = 0
+                turn = 0
+                # 스캔에 붙은 OCR 글이 다른 방향을 가리키면 확인할 쪽으로만 표시한다
+                suspect = scanned and angle is not None and (-(angle + page.rotation)) % 360 != 0
             if turn:
                 page.set_rotation((page.rotation + turn) % 360)
             pix = page.get_pixmap(dpi=ppi)
@@ -405,7 +317,9 @@ def extract_pdf(src: Path, out: Path, ppi: int, paper: bool = False, fixed: dict
                 **({"unreadable": True} if useless else {}),
                 **({"scanned": True} if scanned else {}),
                 **({"rotated": turn} if turn else {}),
-                **({"rotation_check": True} if guessed else {}),
+                **({"turn_fixed": True} if i in fixed else {}),
+                **({"orientation_check": "OCR 글의 방향이 다르다"} if suspect else {}),
+                "size": [round(page.rect.width), round(page.rect.height)],
                 **({"columns": 2, "split": split} if split is not None else {}),
                 "image": f"p{i:03d}.png",
                 "hash": hashlib.sha256(text.encode("utf-8") + bytes(pix.samples)).hexdigest()[:12],
@@ -415,6 +329,93 @@ def extract_pdf(src: Path, out: Path, ppi: int, paper: bool = False, fixed: dict
             texts.append(f"=== p.{i} ===\n{text}\n")
     (out / "all.txt").write_text("\n".join(texts), encoding="utf-8")
     return pages
+
+
+# ── 방향 확인: 다른 시험지와 가로세로가 다른 쪽, 쪽 모음 이미지 ──
+
+ORIENT_MAJORITY = 0.7  # 시험 자료 쪽의 이만큼이 세로(또는 가로)면 반대인 쪽을 누운 것으로 의심한다
+
+
+def _paper_indexes(course: Path) -> list[Path]:
+    return [p for g in PAPER_GROUPS for p in sorted((course / "work" / "extracted" / g).glob("*/index.json"))]
+
+
+def page_sheet(folder: Path, pages: list[dict], flagged: set[int]) -> Path | None:
+    """쪽 이미지를 작게 모은 한 장 (pages.png). 먼저 볼 쪽은 빨간 테두리. 에이전트가 이것 하나로 방향을 훑는다."""
+    from PIL import Image, ImageDraw
+
+    thumbs = []
+    for p in pages:
+        path = folder / p.get("image", f"p{p['page']:03d}.png")
+        if not path.is_file():
+            continue
+        with Image.open(path) as img:
+            img = img.convert("RGB")
+            img.thumbnail((220, 220))
+            thumbs.append((p, img.copy()))
+    if not thumbs:
+        return None
+    cols = min(6, len(thumbs))
+    cell_w, cell_h = 236, 252
+    rows = (len(thumbs) + cols - 1) // cols
+    sheet = Image.new("RGB", (cols * cell_w, rows * cell_h), "white")
+    draw = ImageDraw.Draw(sheet)
+    for k, (p, img) in enumerate(thumbs):
+        x, y = (k % cols) * cell_w + 8, (k // cols) * cell_h + 24
+        sheet.paste(img, (x, y))
+        mark = p["page"] in flagged
+        label = f"p.{p['page']}" + (f"  turned {p['rotated']}" if p.get("rotated") else "") + ("  CHECK" if mark else "")
+        draw.text((x, y - 18), label, fill=(200, 0, 0) if mark else (0, 0, 0))
+        if mark:
+            draw.rectangle([x - 3, y - 3, x + img.width + 2, y + img.height + 2], outline=(220, 0, 0), width=3)
+    out = folder / "pages.png"
+    sheet.save(out)
+    return out
+
+
+def review_orientation(course: Path) -> list[tuple[str, Path, list[tuple[int, str]]]]:
+    """시험 자료·풀이 가운데 스캔·읽을 수 없는 쪽이 있는 파일마다 쪽 모음을 만들고, 먼저 볼 쪽을 고른다.
+    먼저 볼 쪽: 대부분의 시험지와 가로세로가 반대인 쪽(시험지를 옆으로 스캔한 것), OCR 글의 방향이 다른 쪽.
+    방향을 정해 둔 쪽(--rotate)은 고르지 않는다."""
+    loaded = []
+    for index in _paper_indexes(course):
+        try:
+            loaded.append((index, json.loads(index.read_text(encoding="utf-8"))))
+        except (OSError, json.JSONDecodeError):
+            continue
+    shapes = [p["size"][0] > 1.05 * p["size"][1] for _, d in loaded for p in d.get("pages", []) if p.get("size")]
+    landscape_share = sum(shapes) / len(shapes) if shapes else 0.0
+    usual = None
+    if len(shapes) >= 6 and landscape_share <= 1 - ORIENT_MAJORITY:
+        usual = False  # 대개 세로
+    elif len(shapes) >= 6 and landscape_share >= ORIENT_MAJORITY:
+        usual = True
+    found = []
+    for index, data in loaded:
+        pages = data.get("pages", [])
+        flagged: list[tuple[int, str]] = []
+        changed = False
+        for p in pages:
+            reason = p.get("orientation_check") if p.get("orientation_check") != "가로세로가 다른 시험지와 반대다" else None
+            if usual is not None and p.get("size") and not p.get("turn_fixed") and (p["size"][0] > 1.05 * p["size"][1]) != usual:
+                reason = "가로세로가 다른 시험지와 반대다"
+            if reason != p.get("orientation_check"):
+                changed = True
+                if reason:
+                    p["orientation_check"] = reason
+                else:
+                    p.pop("orientation_check", None)
+            if reason:
+                flagged.append((p["page"], "가로세로 반대" if reason.startswith("가로세로") else "OCR 방향"))
+        if changed:
+            index.write_text(json.dumps(data, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+        if not (flagged or any(p.get("scanned") or p.get("unreadable") for p in pages)):
+            continue
+        sheet = index.parent / "pages.png"
+        if changed or not sheet.is_file() or sheet.stat().st_mtime < index.stat().st_mtime:
+            sheet = page_sheet(index.parent, pages, {n for n, _ in flagged}) or sheet
+        found.append((data.get("source", index.parent.name), sheet, flagged))
+    return found
 
 
 # ── 같은 쪽 찾기 (합본과 낱개 파일, 같은 시험의 다른 스캔) ───────
@@ -571,15 +572,17 @@ def _pages_list(pages: list[int]) -> str:
     return ", ".join(map(str, pages[:15])) + (" …" if len(pages) > 15 else "")
 
 
-def _parse_rotate(course: Path, specs: list[str]) -> dict[str, dict[int, int]]:
-    """'시험.pdf:3=180', '시험:3,4=90' → {input/exams/시험.pdf: {3: 180, 4: 90}} (지금 이미지에서 더 돌릴 각도)."""
-    files = [p for g in ("lectures", "exams", "solutions") for p in sorted((course / "input" / g).glob("*.pdf"))]
-    out: dict[str, dict[int, int]] = {}
+def _parse_rotate(course: Path, specs: list[str]) -> dict[str, dict[int, int | None]]:
+    """'시험.pdf:3=180', '시험:1-4=90', '시험:2,5=auto' → {input/exams/시험.pdf: {3: 180, …}}.
+    각도는 PDF를 열면 보이는 원래 모습에서 시계 방향으로 돌릴 절대 각도다 (몇 번 돌려도 결과가 같다). auto는 None: 정한 것을 지운다."""
+    files = [p for g in ("lectures", "exams", "solutions") for p in sorted((course / "input" / g).glob("*")) if p.suffix.lower() == ".pdf"]
+    out: dict[str, dict[int, int | None]] = {}
     for spec in specs:
-        m = re.fullmatch(r"(.+):([\d,\-]+)=(-?\d+)", spec.strip())
-        if not m or int(m.group(3)) % 90:
-            sys.exit(f"오류  --rotate {spec}: '파일:쪽=각도' 꼴로 적는다 (각도는 90의 배수, 시계 방향). 예: 2023-mid.pdf:3=180")
-        name, pages, angle = m.group(1), m.group(2), int(m.group(3))
+        m = re.fullmatch(r"(.+):([\d,\-]+)=(-?\d+|auto)", spec.strip())
+        if not m or (m.group(3) != "auto" and int(m.group(3)) % 90):
+            sys.exit(f"오류  --rotate {spec}: '파일:쪽=각도' 꼴로 적는다 (각도는 원래 모습에서 시계 방향 0·90·180·270, 또는 auto). "
+                     "예: 2017-mid.pdf:1-4=90")
+        name, pages, angle = m.group(1), m.group(2), None if m.group(3) == "auto" else int(m.group(3)) % 360
         hits = [f for f in files if name in (f.name, f.stem)] or [f for f in files if name.lower() in f.name.lower()]
         if len(hits) != 1:
             sys.exit(f"오류  --rotate {spec}: '{name}'에 맞는 PDF가 {'없다' if not hits else '여럿이다'}. "
@@ -588,7 +591,7 @@ def _parse_rotate(course: Path, specs: list[str]) -> dict[str, dict[int, int]]:
         for part in pages.split(","):
             a, _, b = part.partition("-")
             numbers += list(range(int(a), int(b or a) + 1))
-        out.setdefault(hits[0].relative_to(course).as_posix(), {}).update({n: angle % 360 for n in numbers})
+        out.setdefault(hits[0].relative_to(course).as_posix(), {}).update({n: angle for n in numbers})
     return out
 
 
@@ -599,7 +602,8 @@ def main() -> int:
     ap.add_argument("--ppi", type=int, default=110, help="강의자료 쪽 이미지 해상도 (기본 110)")
     ap.add_argument("--exam-ppi", type=int, default=EXAM_PPI, help=f"시험 자료·풀이 쪽 이미지 해상도 (기본 {EXAM_PPI}. 수식 첨자를 읽을 수 있게)")
     ap.add_argument("--rotate", nargs="+", metavar="파일:쪽=각도",
-                    help="쪽 이미지를 지금보다 시계 방향으로 더 돌린다 (90, 180, 270). 기억해 두고 다시 뽑아도 쓴다. 예: 2023-mid.pdf:3=180, scan:2,5=90")
+                    help="쪽 방향을 정한다: PDF를 열면 보이는 원래 모습에서 시계 방향으로 돌릴 절대 각도 (0, 90, 180, 270). "
+                         "auto는 정한 것을 지운다. 기억해 두고 다시 뽑아도 쓴다. 예: 2017-mid.pdf:1-4=90, scan:2,5=0, scan:3=auto")
     opts = ap.parse_args()
 
     course = opts.course.resolve()
@@ -607,15 +611,14 @@ def main() -> int:
     redo: set[str] = set()
     if opts.rotate:
         for rel, turns in _parse_rotate(course, opts.rotate).items():
-            group = rel.split("/")[1]
-            index = course / "work" / "extracted" / group / Path(rel).stem / "index.json"
-            try:
-                done = {p["page"]: p.get("rotated", 0) for p in json.loads(index.read_text(encoding="utf-8"))["pages"]}
-            except (OSError, json.JSONDecodeError, KeyError):
-                done = {}
             mine = rotations.setdefault(rel, {})
-            for page, extra in turns.items():
-                mine[str(page)] = (done.get(page, int(mine.get(str(page), 0))) + extra) % 360
+            for page, angle in turns.items():
+                if angle is None:
+                    mine.pop(str(page), None)
+                else:
+                    mine[str(page)] = angle
+            if not mine:
+                rotations.pop(rel)
             redo.add(rel)
         path = course / "work" / "extracted" / ROTATIONS
         path.parent.mkdir(parents=True, exist_ok=True)
@@ -675,10 +678,8 @@ def main() -> int:
                 line += f"\n    뽑힌 글이 깨진 쪽(수식·기호는 이미지로 볼 것) {len(bad)}개: {_pages_list(bad)}"
             turned = [p for p in pages if p.get("rotated")]
             if turned:
-                line += "\n    바로 세운 쪽: " + ", ".join(f"p.{p['page']}({p['rotated']}°" + (" 추정" if p.get("rotation_check") else "") + ")" for p in turned[:15])
-                if any(p.get("rotation_check") for p in turned):
-                    line += (f"\n      '추정'은 글 층이 없어 줄 모양으로 정한 것이다. 이미지를 보고 맞으면 "
-                             f"xcram extract <과목 폴더> --rotate {src.name}:<쪽>=0 으로 확정하고, 거꾸로면 =180")
+                line += "\n    돌려 세운 쪽: " + ", ".join(
+                    f"p.{p['page']}({p['rotated']}°{', 정한 대로' if p.get('turn_fixed') else ', 글줄 방향'})" for p in turned[:15])
             cols = [p["page"] for p in pages if p.get("columns") == 2]
             if cols:
                 line += f"\n    2단 쪽 {len(cols)}개: {_pages_list(cols)} → pNNN-L.png(왼쪽 단), pNNN-R.png(오른쪽 단). 글은 왼쪽 단 → 오른쪽 단 순서"
@@ -686,6 +687,14 @@ def main() -> int:
     if not found:
         print("input/lectures, input/exams, input/solutions 에 파일이 없다.")
         return 1
+    checks = review_orientation(course)
+    if checks:
+        print("\n방향 확인 (스캔은 스스로 돌리지 않는다): 쪽 모음 이미지를 열어 누운 쪽·거꾸로 선 쪽을 찾는다")
+        for rel, sheet, flagged in checks:
+            print(f"  {rel}\n    쪽 모음  {sheet}" + (
+                f"\n    먼저 볼 쪽: " + ", ".join(f"p.{n}({why})" for n, why in flagged[:12]) if flagged else ""))
+        print("  고치기: xcram extract <과목 폴더> --rotate <파일>:<쪽>=<각도>  (각도는 PDF 원래 모습에서 시계 방향 0·90·180·270, 쪽은 1-4나 2,5도 된다)\n"
+              "  맞게 서 있으면 =0으로 확정한다. 정한 방향은 work/extracted/rotations.json에 남는다.")
     dupes = find_duplicates(course)
     if dupes:
         print("\n파일끼리 겹치는 쪽:")
