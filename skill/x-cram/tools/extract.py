@@ -14,7 +14,7 @@ input/lectures, input/exams, input/solutions(교수 풀이) 아래의 파일마�
                 쪽 지문(hash: 원본이 바뀌면 달라진 쪽만 알 수 있다), 그림 지문(figs: 같은 그림이 다른 자료에 또 나오는지),
                 스캔 쪽(scanned), 읽을 수 없는 글 층(unreadable), 돌려 세운 각도(rotated, 정해 둔 것이면 turn_fixed),
                 먼저 볼 쪽(orientation_check), 쪽 크기(size), 2단(columns, split),
-                생김새 지문(look: 파일끼리 같은 쪽 찾기)
+                (파일끼리 같은 쪽은 쪽 이미지의 잉크로 견준다: xcram dupes)
 
 스캔본 돕기 (OCR은 하지 않는다. 글이 없는 쪽은 에이전트가 이미지로 읽는다):
   - 시험 자료·풀이의 쪽 이미지는 강의자료보다 해상도를 높인다 (--exam-ppi, 기본 200)
@@ -213,18 +213,6 @@ def gutter(gray) -> float | None:
     return round(float(best) / w, 4)
 
 
-def look_hash(gray) -> str | None:
-    """쪽 생김새의 지문 (32×32 dHash, 1024비트). 다시 스캔하거나 압축이 달라도 같은 쪽이면 가깝다. 빈 쪽은 None."""
-    import numpy as np
-    from PIL import Image
-
-    if (gray < 128).mean() < 0.002:
-        return None
-    small = np.asarray(Image.fromarray(gray).resize((33, 32), Image.Resampling.BILINEAR), dtype=np.int16)
-    bits = (small[:, 1:] > small[:, :-1]).flatten()
-    return f"{int(''.join('1' if b else '0' for b in bits), 2):0256x}"
-
-
 def column_text(page, split: float) -> str | None:
     """2단 쪽의 글을 읽는 순서대로: 두 단에 걸친 머리 → 왼쪽 단 → 오른쪽 단 → 나머지.
     split은 화면에 보이는 쪽 너비에 대한 비율이고, 쪽이 돌려져 있지 않을 때만 쓴다."""
@@ -306,7 +294,6 @@ def extract_pdf(src: Path, out: Path, ppi: int, paper: bool = False, fixed: dict
             n_drawings = len(page.get_drawings())
             broken = garbled(text)
             useless = bool(text) and unreadable(text)
-            look = look_hash(gray)
             pages.append({
                 "page": i,
                 "chars": len(text),
@@ -324,7 +311,6 @@ def extract_pdf(src: Path, out: Path, ppi: int, paper: bool = False, fixed: dict
                 "image": f"p{i:03d}.png",
                 "hash": hashlib.sha256(text.encode("utf-8") + bytes(pix.samples)).hexdigest()[:12],
                 "figs": figure_hashes(doc, page),
-                **({"look": look} if look else {}),
             })
             texts.append(f"=== p.{i} ===\n{text}\n")
     (out / "all.txt").write_text("\n".join(texts), encoding="utf-8")
@@ -420,8 +406,77 @@ def review_orientation(course: Path) -> list[tuple[str, Path, list[tuple[int, st
 
 # ── 같은 쪽 찾기 (합본과 낱개 파일, 같은 시험의 다른 스캔) ───────
 
-SAME_LOOK = 24  # 1024비트 생김새 지문이 이만큼까지 다르면 같은 쪽
-SIMILAR_LOOK = 48  # 이만큼까지는 "비슷한 쪽" (다시 스캔한 것일 수 있다. 같은 양식의 다른 쪽일 수도 있다)
+INK_WIDTH = 160  # 견줄 때 쪽을 이 너비(픽셀)로 줄인다
+INK_SHIFT = 6  # 스캔마다 위치가 조금씩 다르므로 이만큼까지 밀어 가며 맞춘다
+INK_SAME = 0.93  # 한쪽의 인쇄 잉크가 다른 쪽에 이만큼 들어 있으면 같은 쪽
+INK_CLEAN = 0.9  # 반대 방향도 이만큼이면 그대로 같은 쪽, 아니면 필기·표시가 더해진 같은 쪽
+INK_OTHER = 0.6  # 반대 방향이 이보다 작으면 같은 쪽으로 보지 않는다 (한쪽에 다른 내용이 많다)
+
+
+def _ink(path: Path):
+    """쪽 이미지의 잉크 자리 (작게 줄인 흑백). 쪽을 가로지르는 긴 줄(틀, 단 구분선)은 뺀다:
+    같은 양식의 다른 시험지가 틀만으로 닮아 보이지 않게."""
+    import numpy as np
+    from PIL import Image
+
+    with Image.open(path) as img:
+        img = img.convert("L")
+        h = max(1, round(img.height * INK_WIDTH / img.width))
+        small = np.asarray(img.resize((INK_WIDTH, h), Image.Resampling.BOX), dtype=np.uint8)
+    ink = small < 215
+    ink[:, ink.mean(axis=0) > 0.4] = False
+    ink[ink.mean(axis=1) > 0.4, :] = False
+    return ink
+
+
+def _dilate(m):
+    out = m.copy()
+    out[1:] |= m[:-1]
+    out[:-1] |= m[1:]
+    out[:, 1:] |= m[:, :-1]
+    out[:, :-1] |= m[:, 1:]
+    return out
+
+
+def _coarse(m, k: int = 4):
+    """k×k 칸마다 잉크가 하나라도 있으면 칠한 작은 판 (빨리 거르기용)."""
+    h, w = (m.shape[0] // k) * k, (m.shape[1] // k) * k
+    return m[:h, :w].reshape(h // k, k, w // k, k).any(axis=(1, 3))
+
+
+def _contained(a, b, shift: int = INK_SHIFT, min_ink: int = 30) -> float:
+    """a의 잉크 가운데 b(조금 굵게)에 들어 있는 비율. 위치를 조금씩 밀어 가며 가장 큰 값."""
+    import numpy as np
+
+    h = min(a.shape[0], b.shape[0])
+    a, b = a[:h], _dilate(b[:h])
+    total = int(a.sum())
+    if total < min_ink:
+        return 0.0
+    best = 0
+    for dy in range(-shift, shift + 1):
+        rolled = np.roll(b, dy, axis=0)
+        for dx in range(-shift, shift + 1):
+            best = max(best, int((a & np.roll(rolled, dx, axis=1)).sum()))
+    return best / total
+
+
+def _ink_kind(a, b) -> str | None:
+    """두 쪽이 같은가: same(같다), marked(같은 쪽에 필기·표시가 더해졌다), None(다르다)."""
+    if abs(a.shape[0] / a.shape[1] - b.shape[0] / b.shape[1]) > 0.08:
+        return None  # 가로세로 비율이 다르다 (방향이 다르거나 다른 판형)
+    na, nb = int(a.sum()), int(b.sum())
+    if not na or not nb or min(na, nb) / max(na, nb) < 0.5:
+        return None
+    # 먼저 4배 줄인 판으로 거른다 (대부분의 다른 쪽이 여기서 빠진다)
+    ca, cb = _coarse(a), _coarse(b)
+    if max(_contained(ca, cb, 2, 5), _contained(cb, ca, 2, 5)) < 0.85:
+        return None
+    ab, ba = _contained(a, b), _contained(b, a)
+    hi, lo = max(ab, ba), min(ab, ba)
+    if hi < INK_SAME or lo < INK_OTHER:
+        return None
+    return "same" if lo >= INK_CLEAN else "marked"
 
 
 def _page_texts(folder: Path) -> dict[int, str]:
@@ -443,11 +498,12 @@ def _span(pages: list[int]) -> str:
 
 
 def find_duplicates(course: Path) -> list[dict]:
-    """다른 파일끼리 같은(또는 비슷한) 쪽을 이어진 구간으로 묶는다. 한쪽이라도 시험 자료·풀이인 쌍만 본다
+    """다른 파일끼리 같은 쪽을 이어진 구간으로 묶는다. 한쪽이라도 시험 자료·풀이인 쌍만 본다
     (강의자료끼리는 표지·간지처럼 같은 양식의 쪽이 많아 겹쳐도 문제가 아니다).
-    글이 둘 다 있으면 글로, 하나라도 스캔이면 생김새 지문으로 견준다."""
-    import difflib
 
+    둘 다 읽을 수 있는 글이 있고 글이 같으면 같은 쪽이다. 아니면 쪽 이미지로 견준다: 한쪽의 인쇄 잉크가 다른 쪽에
+    거의 다 들어 있으면 같은 쪽이고, 반대 방향으로는 덜 들어 있으면 필기·표시가 더해진 같은 쪽이다.
+    (학생 필기가 있는 합본과 깨끗한 낱개 파일, 다시 스캔한 시험지가 이렇게 잡힌다)"""
     docs = []
     for index in sorted((course / "work" / "extracted").glob("*/*/index.json")):
         try:
@@ -455,49 +511,56 @@ def find_duplicates(course: Path) -> list[dict]:
         except (OSError, json.JSONDecodeError):
             continue
         texts = _page_texts(index.parent)
-        pages = [(p["page"], int(p["look"], 16) if p.get("look") else None, texts.get(p["page"], ""), bool(p.get("scanned")))
-                 for p in data.get("pages", [])]
+        pages = []
+        for p in data.get("pages", []):
+            text = texts.get(p["page"], "")
+            readable = text if len(text) >= LOW_TEXT and not p.get("unreadable") else ""
+            image = index.parent / p.get("image", f"p{p['page']:03d}.png")
+            pages.append((p["page"], readable, image if p.get("image") and image.is_file() else None))
         docs.append((data.get("source", index.parent.name), pages))
-    pairs: dict[tuple[str, str, str], list[tuple[int, int]]] = {}
+    ink_cache: dict[Path, object] = {}
+
+    def ink(path: Path):
+        if path not in ink_cache:
+            try:
+                ink_cache[path] = _ink(path)
+            except Exception:
+                ink_cache[path] = None
+        return ink_cache[path]
+
+    pairs: dict[tuple[str, str], list[tuple[int, int, str]]] = {}
     for a in range(len(docs)):
         for b in range(a + 1, len(docs)):
             (name_a, pages_a), (name_b, pages_b) = docs[a], docs[b]
             if not any(f"/{g}/" in f"/{n}" for g in PAPER_GROUPS for n in (name_a, name_b)):
                 continue
-            for pa, la, ta, sa in pages_a:
-                for pb, lb, tb, sb in pages_b:
-                    d = (la ^ lb).bit_count() if la is not None and lb is not None else None
-                    if len(ta) >= LOW_TEXT and len(tb) >= LOW_TEXT:  # 둘 다 글이 있으면 글로 정한다
-                        if ta == tb:
-                            kind = "same"
-                        elif d is not None and d <= SIMILAR_LOOK and abs(len(ta) - len(tb)) <= 0.05 * max(len(ta), len(tb)):
-                            sm = difflib.SequenceMatcher(None, ta, tb, autojunk=False)
-                            same = sm.real_quick_ratio() >= 0.98 and sm.quick_ratio() >= 0.98 and sm.ratio() >= 0.98
-                            kind = "same" if same else None
-                        else:
-                            kind = None
-                    elif ta == tb and ((d is not None and d <= SAME_LOOK) or (la is None and lb is None and ta)):
-                        kind = "same"  # 글이 적은 쪽: 글이 같고 생김새도 같을 때만 (거의 빈 쪽은 글만)
-                    elif d is not None and (sa or sb):  # 스캔이 끼면 생김새로 (글이 적은 표지끼리는 견주지 않는다)
-                        kind = "same" if d <= SAME_LOOK else "similar" if d <= SIMILAR_LOOK else None
-                    else:
-                        kind = None
+            for pa, ta, ia in pages_a:
+                for pb, tb, ib in pages_b:
+                    kind = None
+                    if ta and tb and ta == tb:
+                        kind = "same"
+                    elif ia is not None and ib is not None:
+                        ma, mb = ink(ia), ink(ib)
+                        if ma is not None and mb is not None:
+                            kind = _ink_kind(ma, mb)
                     if kind:
-                        pairs.setdefault((name_a, name_b, kind), []).append((pa, pb))
+                        pairs.setdefault((name_a, name_b), []).append((pa, pb, kind))
     found = []
     counts = {name: len(pages) for name, pages in docs}
-    for (name_a, name_b, kind), matches in sorted(pairs.items()):
+    for (name_a, name_b), matches in sorted(pairs.items()):
         matches.sort()
-        runs: list[list[tuple[int, int]]] = []
-        for pa, pb in matches:
+        runs: list[list[tuple[int, int, str]]] = []
+        for pa, pb, kind in matches:
             if runs and pa == runs[-1][-1][0] + 1 and pb == runs[-1][-1][1] + 1:
-                runs[-1].append((pa, pb))
+                runs[-1].append((pa, pb, kind))
             else:
-                runs.append([(pa, pb)])
+                runs.append([(pa, pb, kind)])
         for run in runs:
             found.append({
-                "a": name_a, "a_pages": [p for p, _ in run], "a_total": counts[name_a],
-                "b": name_b, "b_pages": [p for _, p in run], "b_total": counts[name_b], "kind": kind,
+                "a": name_a, "a_pages": [p for p, _, _ in run], "a_total": counts[name_a],
+                "b": name_b, "b_pages": [p for _, p, _ in run], "b_total": counts[name_b],
+                "kind": "marked" if any(k == "marked" for _, _, k in run) else "same",
+                "marked": [(pa, pb) for pa, pb, k in run if k == "marked"],
             })
     return found
 
@@ -507,16 +570,37 @@ def describe_duplicates(found: list[dict]) -> list[str]:
     for d in found:
         a, b = Path(d["a"]).name, Path(d["b"]).name
         whole_a, whole_b = len(d["a_pages"]) == d["a_total"], len(d["b_pages"]) == d["b_total"]
-        word = "같다" if d["kind"] == "same" else "비슷하다 (다시 스캔한 같은 쪽일 수 있다. 이미지로 확인)"
-        if whole_a and whole_b and d["kind"] == "same":
-            lines.append(f"{a} = {b}: 같은 파일이다")
-        elif whole_a and d["kind"] == "same":
-            lines.append(f"{a} 전체가 {b} p.{_span(d['b_pages'])}에 들어 있다 (합본)")
-        elif whole_b and d["kind"] == "same":
-            lines.append(f"{b} 전체가 {a} p.{_span(d['a_pages'])}에 들어 있다 (합본)")
+        note = " (필기·표시가 더해진 쪽이 있다)" if d["kind"] == "marked" else ""
+        if whole_a and whole_b:
+            lines.append(f"{a} = {b}: 같은 시험지다{note}")
+        elif whole_a:
+            lines.append(f"{a} 전체가 {b} p.{_span(d['b_pages'])}에 들어 있다 (합본){note}")
+        elif whole_b:
+            lines.append(f"{b} 전체가 {a} p.{_span(d['a_pages'])}에 들어 있다 (합본){note}")
         else:
-            lines.append(f"{a} p.{_span(d['a_pages'])} 와 {b} p.{_span(d['b_pages'])}: {word}")
+            lines.append(f"{a} p.{_span(d['a_pages'])} = {b} p.{_span(d['b_pages'])}{note}")
     return lines
+
+
+def cited_conflicts(found: list[dict], evidence: dict | None) -> list[str]:
+    """겹치는 같은 쪽이 시험 단서에서 두 출처로 모두 쓰였는가 (같은 문항을 두 번 옮겼을 수 있다).
+    합본에서 낱개 파일에 없는 쪽만 썼으면 문제가 아니다."""
+    if not evidence:
+        return []
+    files = {s["id"]: s.get("file") for s in evidence.get("sources", [])}
+    used: dict[str, dict[int, list[str]]] = {}
+    for item in evidence.get("items", []):
+        file, page = files.get(item.get("source")), item.get("page")
+        if file and page:
+            used.setdefault(file, {}).setdefault(int(page), []).append(item["id"])
+    out = []
+    for d in found:
+        for pa, pb in zip(d["a_pages"], d["b_pages"]):
+            ia, ib = used.get(d["a"], {}).get(pa), used.get(d["b"], {}).get(pb)
+            if ia and ib:
+                out.append(f"{Path(d['a']).name} p.{pa}의 {', '.join(ia)}와 {Path(d['b']).name} p.{pb}의 {', '.join(ib)}: "
+                           "같은 쪽이 두 출처로 쓰였다. 같은 문항이면 하나만 남긴다")
+    return out
 
 
 DUPES_ADVICE = ("같은 시험지는 한 파일만 시험 단서의 출처로 쓴다 (낱개 파일을 쓰고 합본은 빼거나, 낱개에 없는 쪽만 합본에서 쓴다).\n"

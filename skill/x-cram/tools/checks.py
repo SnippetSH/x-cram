@@ -430,14 +430,13 @@ def cmd_check(argv: list[str]) -> int:
                          f"출처 {len(ev['sources'])}개, 문항 {len(ev['items'])}개, 후기 언급 {len(ev['hints'])}개"))
 
     # 3-1. 자료 파일: 파일끼리 겹치는 쪽(합본·중복), 방향을 추정한 스캔 쪽
-    from extract import describe_duplicates, find_duplicates
+    from extract import cited_conflicts, find_duplicates
 
     warnings = []
     dupes = find_duplicates(course)
-    cited = {src.get("file") for src in (c.evidence or {}).get("sources", [])}
-    for d, line in zip(dupes, describe_duplicates(dupes)):
-        both = d["a"] in cited and d["b"] in cited
-        warnings.append(line + (" ← 두 파일이 모두 시험 단서의 출처다. 같은 문항이 두 번 들어갔는지 본다" if both else ""))
+    # 겹치는 파일이 있다는 것만으로는 알리지 않는다: 합본에서 낱개에 없는 쪽만 썼으면 괜찮다.
+    # 같은 쪽이 시험 단서에서 두 출처로 모두 쓰였을 때만 알린다 (같은 문항을 두 번 옮겼을 수 있다)
+    warnings += cited_conflicts(dupes, c.evidence)
     guessed = []
     for src in input_sources(course, ("lectures", "exams", "solutions")):
         pages = [p["page"] for p in (src.pages or []) if p.get("orientation_check")]
@@ -447,7 +446,8 @@ def cmd_check(argv: list[str]) -> int:
         warnings.append("방향을 확인하지 않은 쪽 (다른 시험지와 가로세로가 반대거나 OCR 글의 방향이 다르다): " + "; ".join(guessed)
                         + " (쪽 모음 pages.png를 보고 xcram extract <과목 폴더> --rotate 파일:쪽=각도. 맞게 서 있으면 =0)")
     if dupes or guessed:
-        sections.append(("자료 파일", [], warnings, f"겹치는 구간 {len(dupes)}개"))
+        sections.append(("자료 파일", [], warnings, f"파일끼리 같은 쪽 구간 {len(dupes)}개 (xcram dupes), 두 출처로 쓰인 같은 쪽 "
+                         f"{len(warnings) - (1 if guessed else 0)}곳"))
 
     # 4. 연결 그래프
     graph = graph_findings(c)
