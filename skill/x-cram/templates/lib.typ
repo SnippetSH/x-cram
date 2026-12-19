@@ -270,35 +270,88 @@
   text(size: 0.8em, fill: luma(38%))[(#labels.answer-from.at(q.origin.answer_from))]
 }
 
-#let solution(q, number, section: none) = block(width: 100%, below: 1.8em, {
-  context [#metadata((id: q.id, number: number, section: section, page: here().page())) <q>]
-  grid(
+// 해설 문단 나누기. 코드 블록이 있거나 문단마다 $·괄호의 짝이 맞지 않으면(문단 경계가 수식·함수 안이면) 나누지 않는다.
+#let split-paragraphs(s) = {
+  if s.contains("```") { return none }
+  let parts = s.split("\n\n").filter(p => p.trim() != "")
+  if parts.len() < 2 { return none }
+  let count(p, c) = p.matches(c).len() - p.matches("\\" + c).len()
+  for p in parts {
+    if calc.rem(count(p, "$"), 2) != 0 { return none }
+    for (a, b) in (("(", ")"), ("[", "]"), ("{", "}")) {
+      if count(p, a) != count(p, b) { return none }
+    }
+  }
+  parts
+}
+
+// 해설 하나. 단 높이의 절반이 안 되는 해설은 통째로 한 단에 놓는다 (번호·정답 줄, 본문, 출처가 갈라지지 않게).
+// 그보다 길면 나누되, 번호·정답 줄은 다음 내용과 붙이고 출처 줄은 해설의 마지막 문단과 붙인다.
+#let solution-keep-ratio = 0.5
+
+#let solution(q, number, section: none) = {
+  let tag = if style.ids { id-tag(q) }
+  let essay = q.type in ("essay", "code")
+  let head = grid(
     columns: (style.number-width, 1fr),
     text(weight: "bold", size: style.number-size)[#number.],
-    {
-      let tag = if style.ids { id-tag(q) }
-      if q.type in ("essay", "code") {
-        [*#labels.model* #h(0.3em) #answer-note(q) #h(1fr) #tag]
-        block(above: 0.8em, inset: (left: 0.8em), stroke: (left: 1.5pt + luma(70%)), markup(q.answer.model))
-      } else {
-        [*#labels.answer* #h(0.3em) #answer-short(q) #h(0.3em) #answer-note(q) #h(1fr) #tag]
-      }
-      if "rubric" in q {
-        block(above: 0.8em)[
-          *#labels.rubric*
-          #for r in q.rubric [
-            - #(labels.paren-points)(r.points) #markup(r.criterion)
-          ]
-        ]
-      }
-      // 채점 기준(목록) 바로 뒤에서는 해설이 그 목록에 이어진 것처럼 보이므로 라벨을 단다
-      if "rubric" in q { block(above: 0.9em, below: 0.5em)[*#labels.explanation*] }
-      block(above: if "rubric" in q { 0.5em } else { 0.8em }, markup(q.explanation))
-      figures(q, "explanation")
-      sources-line(q)
+    if essay {
+      [*#labels.model* #h(0.3em) #answer-note(q) #h(1fr) #tag]
+    } else {
+      [*#labels.answer* #h(0.3em) #answer-short(q) #h(0.3em) #answer-note(q) #h(1fr) #tag]
     },
   )
-})
+  let before-explanation = {
+    if essay {
+      block(above: 0.8em, inset: (left: 0.8em), stroke: (left: 1.5pt + luma(70%)), markup(q.answer.model))
+    }
+    if "rubric" in q {
+      block(above: 0.8em)[
+        *#labels.rubric*
+        #for r in q.rubric [
+          - #(labels.paren-points)(r.points) #markup(r.criterion)
+        ]
+      ]
+      // 채점 기준(목록) 바로 뒤에서는 해설이 그 목록에 이어진 것처럼 보이므로 라벨을 단다
+      block(above: 0.9em, below: 0.5em)[*#labels.explanation*]
+    }
+  }
+  let above = if "rubric" in q { 0.5em } else { 0.8em }
+  let tail = { figures(q, "explanation"); sources-line(q) }
+  let indent(body) = block(width: 100%, above: 0.8em, inset: (left: style.number-width), body)
+  let whole = {
+    head
+    indent({
+      before-explanation
+      block(above: above, markup(q.explanation))
+      tail
+    })
+  }
+  // 빌드가 번호 ↔ id ↔ 쪽수 대응표를 뽑을 때 읽는다. 해설이 다음 단으로 밀려도 같이 가도록 블록 안에 둔다.
+  let mark = context [#metadata((id: q.id, number: number, section: section, page: here().page())) <q>]
+  context {
+    let room = 297mm - style.margin-top - style.margin-bottom
+    let height = measure(width: column-width, whole).height
+    if height <= room * solution-keep-ratio {
+      block(width: 100%, below: 1.8em, breakable: false, { mark; whole })
+    } else {
+      let parts = split-paragraphs(q.explanation)
+      block(width: 100%, below: 1.8em, {
+        block(sticky: true, below: 0pt, { mark; head })
+        indent({
+          before-explanation
+          if parts == none {
+            block(above: above, markup(q.explanation))
+            block(breakable: false, tail)
+          } else {
+            block(above: above, markup(parts.slice(0, -1).join("\n\n")))
+            block(breakable: false, { markup(parts.last()); tail })
+          }
+        })
+      })
+    }
+  }
+}
 
 // 해설편 맨 앞의 빠른 정답표. 칸에 안 들어갈 만큼 긴 답은 본문 해설로 돌린다
 // (서술형은 "서술", 나머지는 "해설 참고"). 정답 미확정 표시 ?는 어느 쪽이든 남긴다.
