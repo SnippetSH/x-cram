@@ -20,6 +20,10 @@
    해설·`sources`만 고쳤으면 가리고 풀기(`blind_solve`)와 원문 대조(`transcription`) 기록은 남는다. `xcram verify status`에 나오는 남은 것만 한다.
    고친 문제의 `status`는 다음 빌드에서 `draft`로 돌아간다 (손으로 바꾸지 않는다).
 
+**더 어렵게 / 더 쉽게**: [generate.md](generate.md)의 "어렵게 만드는 법"으로 내용을 고치고 `difficulty`를 새로 매긴다.
+내용이 바뀌었으므로 위 3~5대로 `rev` +1, 다시 검증한다. 난이도 표시(`difficulty`)만 고치는 것은 검증 기록에 영향이 없다.
+문제집 전체가 쉽다는 말이면 고치지 말고 더 어려운 회차를 낸다 ([rounds.md](rounds.md)의 "난이도 바꾸기").
+
 순서 바꾸기, 빼기, 섹션 옮기기는 `workbook.json`만 고친다. 문제 파일은 그대로 두고, 검증 기록도 유지된다.
 문제를 새로 추가할 때는 [generate.md](generate.md)와 [authoring.md](authoring.md)를 따른다.
 

@@ -10,6 +10,7 @@
 검증 방식 (문제 유형에 따라 필요한 것이 정해진다):
 
   blind_solve     정답을 가린 채 다른 에이전트가 푼다. 답이 다르거나 문제에 흠이 있으면 탈락.
+                  난이도 4 이상에서 흠 없이 답만 다르면 탈락시키지 않고 판정으로 돌린다. 푼 쪽이 매긴 체감 난이도를 함께 남긴다.
                   prepare → (에이전트가 work/verify/answers/<id>.json 작성) → grade
   source_support  정답·보기·해설의 내용이 sources에 적은 강의자료 쪽으로 뒷받침되는가. (에이전트 판정 → record)
   rubric          서술형의 모범답안이 채점 기준을 모두 채우고, 기준마다 근거가 있는가. (에이전트 판정 → record)
@@ -41,7 +42,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from typst_env import SKILL, WORKDIR, common_args, pick_font, require_typst, resolve_style, run, sync_templates, typst  # noqa: E402
-from validate import Course, content_hash, load_course  # noqa: E402
+from validate import HARD, Course, content_hash, difficulty_target, load_course  # noqa: E402
 from validate import has_lectures as _has_lectures  # noqa: E402
 
 METHODS = ("blind_solve", "source_support", "rubric", "recompute", "execute", "figure_check", "transcription")
@@ -130,6 +131,13 @@ def has_lectures(course: Course) -> bool:
     return _has_lectures(course.path)
 
 
+def _same_content(course: Course, q: dict, stored: str | None, h: str) -> bool:
+    """기록의 해시가 지금 내용과 같은가. difficulty를 해시에 넣던 때의 기록도 알아본다 (난이도만 다시 적어도 기록이 남게)."""
+    if not stored:
+        return False
+    return stored == h or ("difficulty" in q and stored == content_hash(course.path, q, legacy=True))
+
+
 def ledger_path(course: Course) -> Path:
     return course.path / "work" / "verify_ledger.json"
 
@@ -146,7 +154,7 @@ def verification_states(course: Course, hashes: dict[str, str] | None = None) ->
     for qid, q in course.questions.items():
         h = hashes[qid] if hashes else content_hash(course.path, q)
         entry = ledger.get(qid, {})
-        results = entry.get("results", {}) if entry.get("hash") == h else _carried(course, q, entry.get("results", {}))
+        results = entry.get("results", {}) if _same_content(course, q, entry.get("hash"), h) else _carried(course, q, entry.get("results", {}))
         required = required_methods(q, profile)
         passed = [m for m in required if results.get(m, {}).get("result") == "pass"]
         failed = [m for m in results if results[m].get("result") == "fail"]
@@ -163,8 +171,9 @@ def _record(course: Course, qid: str, method: str, result: str, note: str = "", 
     ledger = _load(ledger_path(course), {})
     h = content_hash(course.path, course.questions[qid])
     entry = ledger.get(qid, {})
-    if entry.get("hash") != h:  # 내용이 바뀌었으면 예전 기록을 버린다 (바뀌지 않은 부분의 검증은 남긴다)
+    if not _same_content(course, course.questions[qid], entry.get("hash"), h):  # 내용이 바뀌었으면 예전 기록을 버린다 (바뀌지 않은 부분의 검증은 남긴다)
         entry = {"hash": h, "results": _carried(course, course.questions[qid], entry.get("results", {}))}
+    entry["hash"] = h
     entry["results"][method] = {
         "result": result,
         "note": note,
@@ -195,7 +204,8 @@ def settle(course: Course, ids: list[str] | None = None) -> None:
             else:
                 q.pop("flag_reason", None)
             _write(course.path / "questions" / f"{qid}.json", q)
-        if qid in ledger and ledger[qid].get("hash") == st["hash"]:
+        if qid in ledger and _same_content(course, q, ledger[qid].get("hash"), st["hash"]):
+            ledger[qid]["hash"] = st["hash"]
             ledger[qid]["verdict"] = st["verdict"]
     _write(ledger_path(course), ledger)
 
@@ -224,6 +234,7 @@ def cmd_status(course: Course, opts) -> int:
             line += f"\n        {m} 탈락: {st['results'][m].get('note', '')}"
         print(line)
     print(f"\n통과 {counts['verified']} · 탈락 {counts['flagged']} · 대기 {counts['pending']}")
+    difficulty_report(course)
     return 0
 
 
@@ -237,6 +248,15 @@ MATH_FORMAT = {
     "equation": '방정식 문자열. 예: "x + 2*y - z = 3"',
     "line": '직선. 예: "(1+4*t, 2+5*t, 3+6*t)" 또는 "(x-1)/4 = (y-2)/5 = (z-3)/6"',
 }
+
+# 가리고 푸는 쪽이 매기는 체감 난이도. references/authoring.md의 "난이도"와 같은 기준이다.
+DIFFICULTY_SCALE = (
+    "1 회상: 강의 한 곳의 정의·사실을 그대로 떠올리면 된다",
+    "2 바로 적용: 개념·공식 하나를 강의 예제와 같은 꼴로 적용한다 (한두 단계)",
+    "3 응용: 개념 하나를 강의 예제와 다른 상황에 적용하거나 세 단계 이상. 흔한 착각 하나를 피해야 맞는다",
+    "4 종합: 강의의 서로 다른 곳에 있는 개념 둘 이상을 엮거나, 거꾸로 풀거나, 필요한 조건을 스스로 찾아야 한다",
+    "5 심화: 4에 더해 경우 나누기, 설계, 반례·오류 찾기처럼 풀이 길을 스스로 세워야 한다",
+)
 
 ANSWER_FORMAT = {
     "mcq": '보기 번호(1부터). 예: 3  /  복수 정답이면 [2, 4]',
@@ -258,7 +278,7 @@ def cmd_prepare(course: Course, opts) -> int:
     def answered(qid: str) -> bool:
         """지금 내용에 대해 이미 푼 답이 있는가 (채점이나 판정만 남은 문제)."""
         packet = _load(blind_dir / f"{qid}.json", {})
-        return (answers_dir / f"{qid}.json").is_file() and packet.get("hash") == states[qid]["hash"]
+        return (answers_dir / f"{qid}.json").is_file() and _same_content(course, course.questions[qid], packet.get("hash"), states[qid]["hash"])
 
     if opts.ids:  # id를 지정하면 무조건 다시 낸다
         ids, waiting = _targets(course, opts.ids), []
@@ -310,7 +330,11 @@ def cmd_prepare(course: Course, opts) -> int:
     print(f"  과목 폴더: {course.path}")
     print("  문제: work/verify/blind/<id>.json, <id>.png  (정답·해설·출처 없음)")
     print("  답을 쓸 곳: work/verify/answers/<id>.json")
-    print('  답 형식: {"answer": ..., "unit": "", "confidence": 0.0~1.0, "issues": [], "reasoning": "..."}')
+    print('  답 형식: {"answer": ..., "unit": "", "confidence": 0.0~1.0, "difficulty": 1~5, "issues": [], "reasoning": "..."}')
+    print("  difficulty: 강의를 한 번 공부한 학생이 이 문제를 풀 때의 난이도. 내가 쉽게 풀었는지가 아니라 풀이에 무엇이 필요했는지로 매긴다:")
+    for line in DIFFICULTY_SCALE:
+        print(f"    {line}")
+    print("    계산량이나 글의 길이는 난이도가 아니다.")
     if has_lectures(course):
         print("  참고할 자료: work/extracted/lectures/ (강의자료), work/summary/ (요약, 있으면)")
         print("  issues에는 답에 영향을 주는 흠만 적는다: 정답이 둘 이상, 정답 없음, 조건 부족, 답이 갈리는 모호한 표현,")
@@ -372,7 +396,7 @@ def cmd_grade(course: Course, opts) -> int:
     answers_dir = course.path / "work" / "verify" / "answers"
     judge_dir = course.path / "work" / "verify" / "judge"
     states = verification_states(course)
-    graded, need_judge, no_answer, past_judge = [], [], [], []
+    graded, need_judge, no_answer, past_judge, hard_judge = [], [], [], [], []
     for qid in _targets(course, opts.ids):
         if not opts.ids and "blind_solve" not in states[qid]["missing"]:
             continue
@@ -385,6 +409,8 @@ def cmd_grade(course: Course, opts) -> int:
         got = ans.get("answer")
         issues = [str(i) for i in ans.get("issues", []) if str(i).strip()]
         extra = {"solver_answer": got, "confidence": ans.get("confidence")}
+        if isinstance(ans.get("difficulty"), (int, float)):
+            extra["solver_difficulty"] = ans["difficulty"]
 
         match: bool | None
         how = ""
@@ -420,6 +446,14 @@ def cmd_grade(course: Course, opts) -> int:
         elif match is True:
             _record(course, qid, "blind_solve", "pass", "가리고 푼 답이 정답과 같다", extra)
             graded.append((qid, "통과"))
+        elif match is False and q.get("difficulty", 0) >= HARD:
+            # 어려운 문제는 푼 쪽이 틀리는 일이 흔하다: 문제의 흠인지 푼 쪽의 실수인지 판정으로 돌린다
+            _write(judge_dir / f"{qid}.json", {
+                "id": qid, "type": q["type"], "difficulty": q["difficulty"], "stem": q["stem"], "key": key, "rubric": q.get("rubric"),
+                "hard_mismatch": True, "solver_answer": got, "solver_reasoning": ans.get("reasoning", ""),
+                **({"mathcheck": how} if how else {}),
+            })
+            hard_judge.append(qid)
         elif match is False:
             _record(course, qid, "blind_solve", "fail", f"가리고 푼 답 {got!r} ≠ 정답 {_key_text(q)}" + (f" ({how})" if how else ""), extra)
             graded.append((qid, "탈락(답 불일치)"))
@@ -447,9 +481,53 @@ def cmd_grade(course: Course, opts) -> int:
         print("  - 추정 정답(inferred)과 다르면: 다시 풀어 본다. 그래도 갈리면 answer_from을 unknown으로 바꾸고 해설에 두 풀이를 적는다")
         print("  해설을 고쳤으면 내용이 바뀌었으므로 다시 prepare부터. 고칠 것이 없으면:")
         print("  xcram verify record <과목 폴더> <id> blind_solve pass --note \"...\"")
+    if hard_judge:
+        print(f"\n어려운 문제(난이도 {HARD} 이상)인데 답이 다르다 {len(hard_judge)}개: {', '.join(hard_judge)}  (자동으로 탈락시키지 않았다)")
+        print("  work/verify/judge/<id>.json 의 solver_reasoning을 읽고 어디서 갈렸는지 찾는다 (references/verify.md 2절):")
+        print("  - 문제 탓(조건 부족, 모호한 표현, 정답이 틀림, 강의자료 밖 지식): 고치거나 fail로 기록한다")
+        print("  - 푼 쪽의 실수(계산 실수, 조건을 놓침)이고 문제에 흠이 없으면: 다른 에이전트에게 한 번 더 풀린다")
+        print("    xcram verify prepare <과목 폴더> <id>  → 풀게 하고 → xcram verify grade <과목 폴더> <id>")
+        print("    두 번째도 다르면 문제를 의심한다. 같으면 통과로 남는다")
     if no_answer:
         print(f"\n답이 아직 없는 문제 {len(no_answer)}개: {', '.join(no_answer)}")
+    difficulty_report(course)
     return 0
+
+
+def difficulty_report(course: Course) -> None:
+    """적은 난이도, 가리고 푼 쪽의 체감 난이도, 목표 분포를 견준다. 예상 문제만 본다."""
+    answers_dir = course.path / "work" / "verify" / "answers"
+    blind_dir = course.path / "work" / "verify" / "blind"
+    made = [q for _, q in sorted(course.questions.items()) if q["origin"]["kind"] != "past"]
+    if not made:
+        return
+    felt: dict[str, float] = {}
+    for q in made:
+        ans = _load(answers_dir / f"{q['id']}.json", None)
+        packet = _load(blind_dir / f"{q['id']}.json", {})
+        if ans and isinstance(ans.get("difficulty"), (int, float)) and packet.get("stem") == q["stem"]:
+            felt[q["id"]] = ans["difficulty"]
+    labeled = {q["id"]: q["difficulty"] for q in made if "difficulty" in q}
+    if not labeled and not felt:
+        return
+
+    def dist(values) -> str:
+        values = list(values)
+        return " ".join(f"{k}:{sum(1 for v in values if round(v) == k)}" for k in range(1, 6))
+
+    print("\n── 난이도 (예상 문제) ──")
+    target = difficulty_target(course.path)
+    if target:
+        level, mix = target
+        print(f"목표 {level}: " + " ".join(f"{k}:{mix.get(k, 0):.0%}" for k in range(1, 6)))
+    if labeled:
+        print(f"적은 난이도 {len(labeled)}문제  {dist(labeled.values())}  평균 {sum(labeled.values()) / len(labeled):.1f}")
+    if felt:
+        print(f"푼 쪽 체감  {len(felt)}문제  {dist(felt.values())}  평균 {sum(felt.values()) / len(felt):.1f}")
+    easier = [(qid, labeled[qid], felt[qid]) for qid in sorted(felt) if qid in labeled and labeled[qid] - felt[qid] >= 2]
+    if easier:
+        print("적은 것보다 2 이상 쉽게 풀린 문제: " + ", ".join(f"{qid}({a}→{b:g})" for qid, a, b in easier))
+        print("  어렵게 다시 쓰거나(references/generate.md의 \"어렵게 만드는 법\", 다시 검증) 난이도를 낮춰 적는다 (검증 기록은 남는다)")
 
 
 def _key_text(q: dict) -> str:

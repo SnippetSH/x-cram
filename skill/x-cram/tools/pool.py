@@ -152,6 +152,7 @@ def cmd_pool(argv: list[str]) -> int:
                         {
                             "id": qid, "round": _round(course.questions[qid]), "type": course.questions[qid]["type"],
                             "origin": course.questions[qid]["origin"]["kind"], "angle": course.questions[qid].get("angle"),
+                            "difficulty": course.questions[qid].get("difficulty"),
                             "variant_of": course.questions[qid].get("variant_of"), "verdict": states[qid]["verdict"],
                             "past": course.questions[qid]["origin"].get("label"),
                             "excerpt": _excerpt(course.questions[qid], 80),
@@ -192,12 +193,13 @@ def cmd_pool(argv: list[str]) -> int:
             angle = q.get("angle") or f"(각도 미기록) {_excerpt(q)}"
             variant = f" ← {q['variant_of']}의 수치 변형" if "variant_of" in q else ""
             when = f"[{q['origin']['label']}]" if _round(q) is None else f"[{_round(q)}회]"
-            print(f"   {mark} {qid} {when} {q['type']:<5} {ORIGIN_KO[q['origin']['kind']]}  {angle}{variant}"
+            level = f"난{q['difficulty']}" if "difficulty" in q else "   " if q["origin"]["kind"] == "past" else "난-"
+            print(f"   {mark} {qid} {when} {q['type']:<5} {level} {ORIGIN_KO[q['origin']['kind']]}  {angle}{variant}"
                   + ("  [범위 밖]" if qid in q_out else ""))
     for w in stray:
         where = f", 강의 쪽 {', '.join(w['cards'])}" if w.get("cards") else ""
         print(f"! 약점 {w.get('id', '')} (토픽 '{w.get('topic')}'가 지도에 없다{where}, {w.get('seen', 1)}회): {w.get('what', '')}")
-    print("\n? = 검증 대기, × = 검증 탈락(기출은 검토 필요). 새 회차는 여기 없는 각도와 유형으로 낸다."
+    print("\n? = 검증 대기, × = 검증 탈락(기출은 검토 필요), 난N = 난이도(1~5). 새 회차는 여기 없는 각도와 유형으로 낸다."
           + (" ! = 학생이 틀린 것(약점). 그 토픽과 각도에 자리를 더 준다." if weak else ""))
     return 0
 

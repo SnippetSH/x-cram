@@ -13,6 +13,7 @@ Two agent skills for exam prep. They work with agent-based AI tools such as Clau
 
 - **Summary:** condenses your lecture materials, focusing on what past exams actually covered.
 - **New problems:** studies the question types, wording, and point values of past exams, then writes **new problems** in the same style, with answers and explanations.
+- **Difficulty levels:** choose `easy`, `standard`, or `hard`. Every problem is rated on a five-step scale (recall, direct application, application, synthesis, advanced) and the book follows the mix for the level you pick. The default, `standard`, makes 40% of the problems synthesis or advanced ones that combine ideas or work backward. Just say "make it easier" or "make it harder." During verification, the difficulty felt by the agent that solves each problem blind is compared with the rating, and problems that turn out easier than rated are flagged.
 - **No past exams needed:** a few lines of notes from students who took the course are enough to go on. With nothing at all, it focuses on the topics your lectures spend the most time on. And with past exams but no lecture materials, it writes new problems within the topics those exams covered.
 - **Verification:** a problem has to pass **verification** before it is marked "verified" in the book. Math answers (vectors, equations of planes and lines, functions, sets of solutions) are graded by symbolic equivalence, so a differently written but equal answer still counts.
 - **Three layouts:** two-column workbook, mock exam, or plain single column.

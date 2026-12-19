@@ -6,7 +6,8 @@
 문제: 스키마, 파일 이름과 id 일치, 문제집이 가리키는 id의 존재, 그림 파일 존재, 객관식 정답 범위,
       아직 채우지 않은 칸(@@).
 문제집 점검(lint): 근거로 적은 강의 쪽이 실제로 있는지, 빈 해설·정답, 배점이 일부에만 있는지, 기출 번호 겹침,
-      토픽 지도의 가중치와 문제 수가 어긋나는 곳, 만든 문제가 기출 원문과 거의 같은지(복붙).
+      토픽 지도의 가중치와 문제 수가 어긋나는 곳, 난이도 분포가 목표(style_profile.json의 difficulty)와 어긋나는 곳,
+      만든 문제가 기출 원문과 거의 같은지(복붙).
 시험 단서(work/exam_evidence.json): 스키마, id 중복, 출처 참조, 문제의 modeled_on 참조.
 예상 문제의 근거: 강의자료가 있으면 sources(강의 쪽), 강의자료가 없는 과목(기출 전용)이면 기출 문항
       (변형·복원은 modeled_on의 원문·기억 문항, 신규·융합은 토픽 지도에서 그 토픽의 evidence에 든 문항).
@@ -33,8 +34,18 @@ SKILL = Path(__file__).resolve().parent.parent
 SCHEMA_DIR = SKILL / "schema"
 
 # 문제지에 찍히는 내용이 아니라 진행 상태·분류를 적는 필드. 해시에서 뺀다.
-# (검증 통과로 status가 바뀌거나 회차·각도 표시를 달아도 "내용이 바뀌었다"로 잡히지 않게)
-STATE_FIELDS = ("status", "rev", "flag_reason", "angle", "round", "variant_of", "work")
+# (검증 통과로 status가 바뀌거나 회차·각도·난이도 표시를 달아도 "내용이 바뀌었다"로 잡히지 않게)
+STATE_FIELDS = ("status", "rev", "flag_reason", "angle", "round", "variant_of", "work", "difficulty")
+# difficulty를 해시에서 빼기 전에 남긴 검증 기록을 알아보는 데 쓴다 (verify.py)
+LEGACY_STATE_FIELDS = tuple(f for f in STATE_FIELDS if f != "difficulty")
+
+# 난이도 수준별 목표 분포 (references/analyze.md의 "난이도"). 문항 수 기준의 비율
+DIFFICULTY_MIX = {
+    "easy": {1: 0.15, 2: 0.4, 3: 0.35, 4: 0.1},
+    "standard": {2: 0.2, 3: 0.4, 4: 0.3, 5: 0.1},
+    "hard": {3: 0.3, 4: 0.45, 5: 0.25},
+}
+HARD = 4  # 이 난이도 이상을 "어려운 문제"로 센다
 
 # xcram past import 가 뼈대에 남기는 표시. 이것이 남아 있으면 빌드하지 않는다.
 PLACEHOLDER = "@@"
@@ -115,9 +126,11 @@ def hashed_paths(q: dict) -> list[str]:
     return paths
 
 
-def content_hash(course_path: Path, q: dict) -> str:
-    """문제 내용의 해시. 본문과 그 문제가 쓰는 그림(또는 그림 소스)·스크립트 파일을 포함한다."""
-    body = {k: v for k, v in q.items() if k not in STATE_FIELDS}
+def content_hash(course_path: Path, q: dict, legacy: bool = False) -> str:
+    """문제 내용의 해시. 본문과 그 문제가 쓰는 그림(또는 그림 소스)·스크립트 파일을 포함한다.
+    legacy: difficulty를 해시에 넣던 예전 방식 (그때 남긴 검증 기록을 알아보려고)."""
+    skip = LEGACY_STATE_FIELDS if legacy else STATE_FIELDS
+    body = {k: v for k, v in q.items() if k not in skip}
     h = hashlib.sha256(json.dumps(body, ensure_ascii=False, sort_keys=True).encode("utf-8"))
     for rel in sorted(hashed_paths(q)):
         p = course_path / rel
@@ -272,7 +285,9 @@ def _lint(course: Course) -> None:
                 course.warnings.append(f"토픽 {t['id']}: A등급(가중치 {weight:.2f})인데 이 문제집에 문제가 없다")
             elif n >= 3 and weight and n / len(made) > 3 * weight:
                 course.warnings.append(f"토픽 {t['id']}: 가중치는 {weight:.2f}인데 문제 {n}개로 {n / len(made):.2f}를 차지한다")
-    # 5. 만든 문제가 기출 원문과 거의 같은가 (기출이면 past로 옮기고, 아니면 바꿔 낸다)
+    # 5. 난이도 분포
+    _lint_difficulty(course, made)
+    # 6. 만든 문제가 기출 원문과 거의 같은가 (기출이면 past로 옮기고, 아니면 바꿔 낸다)
     if course.evidence:
         items = [(x, grams(norm(evidence_text(x)))) for x in course.evidence["items"] if x["fidelity"] == "full"]
         for qid, q in sorted(qs.items()):
@@ -287,6 +302,53 @@ def _lint(course: Course) -> None:
                     course.warnings.append(
                         f"{qid}: 발문·보기가 기출 원문({item['id']})과 거의 같다 (유사도 {ratio:.2f}). "
                         "기출을 그대로 실으려면 기출 재조판(past)으로 옮기고, 예상 문제면 수치·조건·묻는 각도를 바꾼다")
+
+
+def difficulty_target(course_path: Path) -> tuple[str, dict[int, float]] | None:
+    """style_profile.json의 difficulty → (수준, {난이도: 비율}). mix가 없으면 수준의 기본 분포. 정하지 않았으면 None."""
+    try:
+        d = json.loads((course_path / "work" / "style_profile.json").read_text(encoding="utf-8")).get("difficulty")
+    except (OSError, json.JSONDecodeError, AttributeError):
+        return None
+    if not isinstance(d, dict):
+        return None
+    level = d.get("level", "standard")
+    mix = d.get("mix")
+    if isinstance(mix, dict):
+        try:
+            mix = {int(k): float(v) for k, v in mix.items()}
+        except (TypeError, ValueError):
+            mix = None
+    if not mix:
+        mix = DIFFICULTY_MIX.get(level)
+    return (level, mix) if mix else None
+
+
+def _lint_difficulty(course: Course, made: list[dict]) -> None:
+    """만든 문제의 난이도 분포가 style_profile.json의 목표와 맞는가 (예상 문제 회차만: 기본 문제집과 이름이 숫자인 세트)."""
+    if course.set_name is not None and not course.set_name.isdigit():
+        return
+    if len(made) < 8:
+        return
+    unlabeled = [q["id"] for q in made if "difficulty" not in q]
+    if unlabeled:
+        course.warnings.append(f"난이도(difficulty)를 적지 않은 문제 {len(unlabeled)}개: {', '.join(unlabeled[:8])}" + (" …" if len(unlabeled) > 8 else "")
+                               + " (references/authoring.md의 \"난이도\" 기준으로 적는다)")
+    target = difficulty_target(course.path)
+    labeled = [q["difficulty"] for q in made if "difficulty" in q]
+    if not target or len(labeled) < 8:
+        return
+    level, mix = target
+    n = len(labeled)
+    hard_want = sum(v for k, v in mix.items() if k >= HARD)
+    easy_want = sum(v for k, v in mix.items() if k <= 2)
+    hard_got = sum(1 for d in labeled if d >= HARD)
+    easy_got = sum(1 for d in labeled if d <= 2)
+    dist = " ".join(f"{k}:{sum(1 for d in labeled if d == k)}" for k in range(1, 6))
+    if hard_got < round(hard_want * n) - max(1, round(0.1 * n)):
+        course.warnings.append(f"난이도 {HARD} 이상이 {hard_got}문제다. 목표({level})로는 {round(hard_want * n)}문제쯤이다 (지금 분포 {dist})")
+    if easy_got > round(easy_want * n) + max(1, round(0.15 * n)):
+        course.warnings.append(f"난이도 2 이하가 {easy_got}문제다. 목표({level})로는 {round(easy_want * n)}문제쯤이다 (지금 분포 {dist})")
 
 
 def _check_topics(course: Course) -> None:
