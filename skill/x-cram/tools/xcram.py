@@ -3,7 +3,8 @@
 
     xcram doctor                      설치 상태 점검 (typst, 글꼴, 스타일별로 쓰일 글꼴)
     xcram init <폴더> [--title 제목]   과목 폴더 뼈대 만들기
-    xcram extract <과목 폴더>          입력 자료 → 쪽별 글과 이미지
+    xcram extract <과목 폴더> [--rotate 파일:쪽=각도 ...]   입력 자료 → 쪽별 글과 이미지 (스캔 쪽·방향·2단 시험지 처리)
+    xcram dupes <과목 폴더>            파일끼리 같은 쪽: 합본과 낱개 파일, 같은 시험의 다른 스캔
     xcram validate <과목 폴더>         스키마·참조 검사, 시험 단서 수준, 문제집 점검
     xcram figure <과목 폴더> [id ...]  그림 생성·규칙 검사·미리보기
     xcram build <과목 폴더> [--style workbook|csat|plain] [--all-styles] [--font 글꼴|default] [--watch]   PDF는 output/ 에
@@ -223,6 +224,10 @@ def main() -> int:
         from insight import COMMANDS
 
         return COMMANDS[cmd](rest)
+    if cmd == "dupes":
+        from extract import cmd_dupes
+
+        return cmd_dupes(rest)
     if cmd == "scope":
         from scope import main as scope_main
 

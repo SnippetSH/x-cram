@@ -1897,6 +1897,9 @@ def cmd_page(argv: list[str]) -> int:
             why = (f"  ← 뽑힌 글이 깨지거나 흩어져 있다({row['garbled']}). 수식·기호·표는 글을 믿지 말고 이미지를 본다" if row["garbled"]
                    else "  ← 글만으로는 모자란 쪽이다. 이미지를 본다" if row["look_at_image"] else "  (그림·표·수식을 확인할 때만 본다)")
             out(f"쪽 이미지: {row['image']}{why}")
+            halves = [Path(row["image"]).with_name(Path(row["image"]).stem + f"-{side}.png") for side in "LR"]
+            if all(h.is_file() for h in halves):
+                out(f"2단 쪽: 왼쪽 단 {halves[0]}, 오른쪽 단 {halves[1]} (이 순서로 읽는다)")
         out()
     if len(rows) > MAX_PAGES:
         note(f"(원본 {len(rows)}쪽을 열었다. 질문 하나에 {MAX_PAGES}쪽까지가 기준이다)")

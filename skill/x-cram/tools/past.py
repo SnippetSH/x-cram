@@ -493,17 +493,25 @@ def render_region(course_path: Path, source: dict, page: int | None, region: lis
         return None, "쪽(page)을 모른다"
     import pymupdf
 
+    # 추출할 때 바로 세운 쪽은 같은 각도로 돌려 그린다 (region은 바로 세운 쪽 이미지 pNNN.png 기준이다)
+    turn = 0
+    for group in ("exams", "solutions", "lectures"):
+        index = _load(course_path / "work" / "extracted" / group / src.stem / "index.json", None)
+        if isinstance(index, dict) and index.get("source") == Path(source["file"]).as_posix():
+            turn = next((p.get("rotated", 0) for p in index.get("pages", []) if p.get("page") == page), 0)
+            break
     with pymupdf.open(src) as doc:
         if not 1 <= page <= len(doc):
             return None, f"{source['file']}에 {page}쪽이 없다 ({len(doc)}쪽)"
         pg = doc[page - 1]
-        clip = None
+        if turn:
+            pg.set_rotation((pg.rotation + turn) % 360)
+        pix = pg.get_pixmap(dpi=dpi, alpha=False)
+        img = Image.frombytes("RGB", (pix.width, pix.height), pix.samples)
         if region:
-            r = pg.rect
-            clip = pymupdf.Rect(r.x0 + region[0] * r.width, r.y0 + region[1] * r.height,
-                                r.x0 + region[2] * r.width, r.y0 + region[3] * r.height)
-        pix = pg.get_pixmap(dpi=dpi, clip=clip, alpha=False)
-        return Image.frombytes("RGB", (pix.width, pix.height), pix.samples), ""
+            w, h = img.size
+            img = img.crop((round(region[0] * w), round(region[1] * h), round(region[2] * w), round(region[3] * h)))
+        return img, ""
 
 
 def _set_of(course_path: Path, qid: str) -> str | None:

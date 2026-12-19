@@ -3,12 +3,24 @@
 
     xcram extract <과목 폴더>
     xcram extract <과목 폴더> --force     # 이미 뽑은 것도 다시
+    xcram extract <과목 폴더> --rotate 시험.pdf:3=180   # 3쪽 이미지를 지금보다 시계 방향으로 180° 더 돌린다 (기억해 둔다)
+    xcram dupes <과목 폴더>               # 파일끼리 같은 쪽 (합본과 낱개 파일, 같은 시험의 다른 스캔)
 
 input/lectures, input/exams, input/solutions(교수 풀이) 아래의 파일마다 work/extracted/<분류>/<파일 이름>/ 을 만든다.
   all.txt       전체 글. "=== p.14 ===" 로 쪽을 나눈다 (훑어 읽기·검색용)
   p014.png      쪽 이미지 (그림·표·수식이 많은 쪽, 스캔본은 이걸 직접 본다)
+  pNNN-L.png, pNNN-R.png   2단 시험지(시험 자료·풀이)의 왼쪽 단과 오른쪽 단. 읽는 순서대로 보면 된다
   index.json    쪽별 글자 수, 그림 수, 글이 적은 쪽 표시, 뽑힌 글이 깨진 쪽 표시(garbled),
-                쪽 지문(hash: 원본이 바뀌면 달라진 쪽만 알 수 있다), 그림 지문(figs: 같은 그림이 다른 자료에 또 나오는지)
+                쪽 지문(hash: 원본이 바뀌면 달라진 쪽만 알 수 있다), 그림 지문(figs: 같은 그림이 다른 자료에 또 나오는지),
+                스캔 쪽(scanned), 돌려 세운 각도(rotated, 추정이면 rotation_check), 2단(columns, split),
+                생김새 지문(look: 파일끼리 같은 쪽 찾기)
+
+스캔본 돕기 (OCR은 하지 않는다. 글이 없는 쪽은 에이전트가 이미지로 읽는다):
+  - 시험 자료·풀이의 쪽 이미지는 강의자료보다 해상도를 높인다 (--exam-ppi, 기본 200)
+  - 쪽이 옆으로 누웠으면 바로 세워 저장한다. 글이 있는 쪽은 글줄 방향으로 정확히, 스캔 쪽은 줄 밀도로
+    90° 누운 것만 알 수 있어 한쪽으로 세우고 rotation_check를 단다 (거꾸로면 --rotate 파일:쪽=180)
+  - 2단 시험지는 단 사이의 빈 띠를 찾아 단마다 잘라 두고, 글은 왼쪽 단 → 오른쪽 단 순서로 all.txt에 적는다
+  - 다 뽑은 뒤 파일끼리 같은 쪽을 알린다 (xcram dupes와 같다)
 
 PDF는 글과 쪽 이미지를, PPTX는 글만 뽑는다 (그림까지 보려면 PDF로 내보내서 넣는다).
 이미지 파일(jpg, png)은 그대로 두고 목록에만 올린다. 에이전트가 직접 본다.
@@ -19,6 +31,7 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
+import re
 import sys
 from pathlib import Path
 
@@ -27,6 +40,9 @@ from textkit import garbled  # noqa: E402
 
 LOW_TEXT = 80  # 이보다 글자가 적은 쪽은 그림 위주로 본다
 IMAGE_EXT = {".jpg", ".jpeg", ".png", ".webp", ".heic"}
+PAPER_GROUPS = ("exams", "solutions")  # 시험지 꼴 자료: 해상도를 높이고 2단을 나눈다
+EXAM_PPI = 200
+ROTATIONS = "rotations.json"  # work/extracted/ 안: 에이전트가 정한 쪽 방향 (파일 → 쪽 → 원래 모습에서 시계 방향으로 돌린 각도)
 
 
 FIG_MIN = 48  # 이보다 작은 그림(아이콘, 글머리 기호)은 지문을 남기지 않는다
@@ -86,19 +102,298 @@ def figure_hashes(doc, page) -> list[str]:
     return found
 
 
-def extract_pdf(src: Path, out: Path, ppi: int) -> list[dict]:
+# ── 스캔본 돕기: 방향, 2단, 생김새 지문 ──────────────────────
+
+
+def _gray(page, dpi: int = 60):
+    """쪽을 흑백 배열로 (화면에 보이는 방향 그대로). 0 = 검정."""
+    import numpy as np
+    import pymupdf
+
+    pix = page.get_pixmap(dpi=dpi, colorspace=pymupdf.csGRAY)
+    return np.frombuffer(pix.samples, dtype=np.uint8).reshape(pix.height, pix.width)
+
+
+def is_scanned(page) -> bool:
+    """쪽 대부분을 이미지 한 장이 덮고 있다 (스캔·사진). 글 층(OCR)이 있어도 스캔이다."""
+    area = page.rect.get_area() or 1
+    try:
+        boxes = [info["bbox"] for info in page.get_image_info()]
+    except Exception:
+        return False
+    import pymupdf
+
+    return any(pymupdf.Rect(b).get_area() >= 0.6 * area for b in boxes)
+
+
+def text_angle(page) -> int | None:
+    """글줄의 방향 (원래 쪽 좌표에서 시계 방향 각도: 0, 90, 180, 270). 글이 거의 없으면 None."""
+    weight = {0: 0, 90: 0, 180: 0, 270: 0}
+    for block in page.get_text("dict").get("blocks", []):
+        for line in block.get("lines", []):
+            dx, dy = line["dir"]
+            n = sum(len(s["text"].strip()) for s in line["spans"])
+            if abs(dx) >= abs(dy):
+                weight[0 if dx > 0 else 180] += n
+            else:
+                weight[90 if dy > 0 else 270] += n
+    total = sum(weight.values())
+    if total < 40:
+        return None
+    angle, n = max(weight.items(), key=lambda kv: kv[1])
+    return angle if n >= 0.6 * total else None
+
+
+def _empty_share(profile, lo: int, hi: int) -> float:
+    part = profile[lo:hi]
+    return float((part <= 0.002).mean()) if len(part) else 0.0
+
+
+def lies_sideways(gray) -> bool:
+    """글줄이 세로로 서 있는가 (쪽이 90° 누움). 가로 글줄이면 줄 사이 빈 띠가 쪽 너비를 다 가로지르므로
+    빈 가로줄이 많고 빈 세로줄은 적다 (글자 사이 틈은 줄마다 자리가 달라 쪽 높이를 다 가로지르지 못한다).
+    90°인지 270°인지는 알 수 없다."""
+    import numpy as np
+
+    ink = gray < 128
+    # 쪽을 길게 가로지르는 줄(단 구분선, 머리 밑줄, 표 테두리)은 빈 띠를 가리므로 빼고 센다
+    ink = ink[:, ink.mean(axis=0) < 0.5]
+    ink = ink[ink.mean(axis=1) < 0.5]
+    ys, xs = np.flatnonzero(ink.any(axis=1)), np.flatnonzero(ink.any(axis=0))
+    if len(ys) < 10 or len(xs) < 10:
+        return False
+    rows = _empty_share(ink.mean(axis=1), ys[0], ys[-1] + 1)
+    cols = _empty_share(ink.mean(axis=0), xs[0], xs[-1] + 1)
+    return cols > rows + 0.1 and cols > 1.5 * rows
+
+
+def _line_edges(ink) -> tuple[list[int], list[int]]:
+    """글줄마다 잉크가 시작하는 열과 끝나는 열."""
+    import numpy as np
+
+    rows = ink.mean(axis=1) > 0.004
+    starts, ends = [], []
+    y = 0
+    while y < len(rows):
+        if not rows[y]:
+            y += 1
+            continue
+        top = y
+        while y < len(rows) and rows[y]:
+            y += 1
+        cols = np.flatnonzero(ink[top:y].any(axis=0))
+        if len(cols):
+            starts.append(int(cols[0]))
+            ends.append(int(cols[-1]))
+    return starts, ends
+
+
+def upside_down(gray) -> bool | None:
+    """가로 글줄이 거꾸로 섰는가. 글은 왼쪽 끝이 가지런하고(왼쪽 맞춤, 문항 번호) 오른쪽 끝이 들쭉날쭉하다.
+    단마다 줄이 시작하는 곳과 끝나는 곳의 흩어짐을 견준다. 줄이 적거나 차이가 뚜렷하지 않으면 None (모른다).
+    양쪽 맞춤 글은 두 끝이 다 가지런해 모른다."""
+    import numpy as np
+
+    ink = gray < 128
+    ink = ink[:, ink.mean(axis=0) < 0.5]  # 세로 구분선 빼기
+    w = ink.shape[1]
+    split = gutter(gray)
+    parts = [ink[:, : int(split * w)], ink[:, int(split * w):]] if split else [ink]
+    left = right = 0.0
+    lines = 0
+    for part in parts:
+        starts, ends = _line_edges(part)
+        if len(starts) < 4:
+            continue
+        lines += len(starts)
+
+        def spread(xs) -> float:
+            xs = np.asarray(xs, dtype=float)
+            return float(np.median(np.abs(xs - np.median(xs))))
+
+        left += spread(starts) * len(starts)
+        right += spread(ends) * len(starts)
+    if lines < 8:
+        return None
+    left, right = left / lines, right / lines
+    margin = 0.03 * gray.shape[1]
+    if right < 0.35 * left and left - right > margin:
+        return True
+    if left < 0.35 * right and right - left > margin:
+        return False
+    return None
+
+
+def _bands(ink) -> list[tuple[int, int]]:
+    """글줄(잉크가 있는 가로 띠)의 [위, 아래) 목록. 한 줄짜리 틈은 같은 줄로 본다."""
+    import numpy as np
+
+    rows = np.flatnonzero(ink.any(axis=1))
+    bands: list[list[int]] = []
+    for y in rows:
+        if bands and y - bands[-1][1] <= 2:
+            bands[-1][1] = y + 1
+        else:
+            bands.append([y, y + 1])
+    return [(a, b) for a, b in bands]
+
+
+def gutter(gray) -> float | None:
+    """2단 시험지의 단 사이 빈 띠의 가운데 (쪽 너비에 대한 비율). 없으면 None.
+
+    글줄마다 그 띠를 가로지르는지 본다. 맨 위의 머리(제목·안내문)는 가로질러도 되지만, 그 아래의 글줄은
+    하나도 가로지르면 안 된다 (코드 상자의 테두리, 표, 긴 문장이 걸리면 2단이 아니다).
+    가운데 세로줄(구분선)은 빈 띠로 친다. 왼쪽 단은 쪽의 왼쪽 여백에서 시작하고 오른쪽 단은 오른쪽 여백까지 가야 한다
+    (한 단짜리 쪽의 코드·표 안 빈칸을 단 사이로 잘못 보지 않게)."""
+    import numpy as np
+
+    h, w = gray.shape
+    ink = gray < 128
+    ink[:, ink.mean(axis=0) > 0.5] = False  # 쪽을 길게 가로지르는 세로줄
+    bands = _bands(ink)
+    if len(bands) < 8:
+        return None
+    lo, hi = int(0.3 * w), int(0.7 * w)
+    # 띠마다, 열마다 잉크가 있는가 (옆 한 칸까지)
+    cover = np.array([ink[a:b].any(axis=0) for a, b in bands])
+    cover = cover | np.roll(cover, 1, axis=1) | np.roll(cover, -1, axis=1)
+    ok = np.zeros(w, dtype=bool)
+    head_at = np.zeros(w, dtype=int)
+    for x in range(lo, hi):
+        crossing = cover[:, x]
+        head = int(np.argmin(crossing)) if not crossing.all() else len(bands)
+        if head < len(bands) and not crossing[head:].any():
+            ok[x], head_at[x] = True, head
+    best, best_span, run = None, 0, None
+    for x in range(lo, hi + 1):
+        if x < hi and ok[x]:
+            run = x if run is None else run
+            continue
+        if run is not None and x - run > best_span:
+            best_span, best = x - run, (run + x) // 2
+        run = None
+    if best is None or best_span < 0.015 * w:
+        return None
+    head = head_at[best]
+    body = cover[head:]
+    if len(body) < 6:
+        return None
+    cut = best
+    left_rows = body[:, :cut].any(axis=1)
+    right_rows = body[:, cut:].any(axis=1)
+    if left_rows.sum() < 4 or right_rows.sum() < 4:
+        return None
+    all_x = np.flatnonzero(cover.any(axis=0))
+    left_x = np.flatnonzero(body[:, :cut].any(axis=0))
+    right_x = np.flatnonzero(body[:, cut:].any(axis=0)) + cut
+    if left_x[0] - all_x[0] > 0.03 * w or all_x[-1] - right_x[-1] > 0.08 * w:
+        return None
+    return round(float(best) / w, 4)
+
+
+def look_hash(gray) -> str | None:
+    """쪽 생김새의 지문 (32×32 dHash, 1024비트). 다시 스캔하거나 압축이 달라도 같은 쪽이면 가깝다. 빈 쪽은 None."""
+    import numpy as np
+    from PIL import Image
+
+    if (gray < 128).mean() < 0.002:
+        return None
+    small = np.asarray(Image.fromarray(gray).resize((33, 32), Image.Resampling.BILINEAR), dtype=np.int16)
+    bits = (small[:, 1:] > small[:, :-1]).flatten()
+    return f"{int(''.join('1' if b else '0' for b in bits), 2):0256x}"
+
+
+def column_text(page, split: float) -> str | None:
+    """2단 쪽의 글을 읽는 순서대로: 두 단에 걸친 머리 → 왼쪽 단 → 오른쪽 단 → 나머지.
+    split은 화면에 보이는 쪽 너비에 대한 비율이고, 쪽이 돌려져 있지 않을 때만 쓴다."""
+    width = page.rect.width
+    x = split * width
+    blocks = [b for b in page.get_text("blocks") if b[6] == 0 and b[4].strip()]
+    if not blocks:
+        return None
+    left = [b for b in blocks if b[2] <= x + 2]
+    right = [b for b in blocks if b[0] >= x - 2]
+    span = [b for b in blocks if b not in left and b not in right]
+    if not left or not right:
+        return None
+    top = min(b[1] for b in left + right)
+    head = [b for b in span if b[3] <= top + 2]
+    tail = [b for b in span if b not in head]
+    order = sorted(head, key=lambda b: b[1]) + sorted(left, key=lambda b: (b[1], b[0])) \
+        + sorted(right, key=lambda b: (b[1], b[0])) + sorted(tail, key=lambda b: b[1])
+    return "\n".join(b[4].strip() for b in order)
+
+
+def save_columns(pix, split: float, out: Path, stem: str) -> None:
+    """쪽 이미지를 단 사이에서 잘라 왼쪽 단·오른쪽 단 이미지로 둔다 (가운데가 조금 겹치게)."""
+    from PIL import Image
+
+    mode = {1: "L", 3: "RGB"}.get(pix.n)
+    if mode is None:
+        return
+    img = Image.frombytes(mode, (pix.width, pix.height), pix.samples)
+    cut, pad = int(split * pix.width), int(0.01 * pix.width)
+    img.crop((0, 0, min(pix.width, cut + pad), pix.height)).save(out / f"{stem}-L.png")
+    img.crop((max(0, cut - pad), 0, pix.width, pix.height)).save(out / f"{stem}-R.png")
+
+
+def load_rotations(course: Path) -> dict:
+    try:
+        return json.loads((course / "work" / "extracted" / ROTATIONS).read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError):
+        return {}
+
+
+def extract_pdf(src: Path, out: Path, ppi: int, paper: bool = False, fixed: dict | None = None) -> list[dict]:
+    """paper: 시험지 꼴 자료(시험·풀이)라 2단을 나눈다. fixed: 에이전트가 정한 쪽 방향 {쪽: 시계 방향 각도}."""
     import pymupdf
 
     pages = []
     texts = []
+    fixed = {int(k): v for k, v in (fixed or {}).items()}
+    for old in out.glob("p*-[LR].png"):
+        old.unlink()
     with pymupdf.open(src) as doc:
         for i, page in enumerate(doc, 1):
             text = page.get_text().strip()
+            scanned = is_scanned(page)
+            # 바로 세우기: 원래 보이는 모습에서 시계 방향으로 몇 도 돌릴지
+            guessed = False
+            if i in fixed:
+                turn = fixed[i] % 360
+            else:
+                angle = text_angle(page)
+                if angle is not None:
+                    turn = (-(angle + page.rotation)) % 360
+                elif scanned:
+                    # 글이 없는 스캔: 누웠으면 세우고, 줄 끝이 가지런한 쪽으로 위아래를 정한다
+                    sideways = lies_sideways(_gray(page))
+                    turn = 270 if sideways else 0
+                    if turn:
+                        page.set_rotation((page.rotation + turn) % 360)
+                    flipped = upside_down(_gray(page))
+                    if flipped:
+                        page.set_rotation((page.rotation + 180) % 360)
+                        turn = (turn + 180) % 360
+                    page.set_rotation((page.rotation - turn) % 360)  # 아래에서 한꺼번에 돌린다
+                    # 누운 것만 알고 위아래를 모르거나, 줄 끝 모양만 보고 뒤집었으면 에이전트가 이미지로 확인한다
+                    guessed = (sideways and flipped is None) or bool(flipped)
+                else:
+                    turn = 0
+            if turn:
+                page.set_rotation((page.rotation + turn) % 360)
             pix = page.get_pixmap(dpi=ppi)
             pix.save(out / f"p{i:03d}.png")
+            gray = _gray(page)
+            split = gutter(gray) if paper else None
+            if split is not None:
+                save_columns(pix, split, out, f"p{i:03d}")
+                if page.rotation == 0 and text:
+                    text = column_text(page, split) or text
             n_images = len(page.get_images())
             n_drawings = len(page.get_drawings())
             broken = garbled(text)
+            look = look_hash(gray)
             pages.append({
                 "page": i,
                 "chars": len(text),
@@ -106,13 +401,141 @@ def extract_pdf(src: Path, out: Path, ppi: int) -> list[dict]:
                 "drawings": n_drawings,
                 "low_text": len(text) < LOW_TEXT,
                 **({"garbled": broken} if broken else {}),
+                **({"scanned": True} if scanned else {}),
+                **({"rotated": turn} if turn else {}),
+                **({"rotation_check": True} if guessed else {}),
+                **({"columns": 2, "split": split} if split is not None else {}),
                 "image": f"p{i:03d}.png",
                 "hash": hashlib.sha256(text.encode("utf-8") + bytes(pix.samples)).hexdigest()[:12],
                 "figs": figure_hashes(doc, page),
+                **({"look": look} if look else {}),
             })
             texts.append(f"=== p.{i} ===\n{text}\n")
     (out / "all.txt").write_text("\n".join(texts), encoding="utf-8")
     return pages
+
+
+# ── 같은 쪽 찾기 (합본과 낱개 파일, 같은 시험의 다른 스캔) ───────
+
+SAME_LOOK = 24  # 1024비트 생김새 지문이 이만큼까지 다르면 같은 쪽
+SIMILAR_LOOK = 48  # 이만큼까지는 "비슷한 쪽" (다시 스캔한 것일 수 있다. 같은 양식의 다른 쪽일 수도 있다)
+
+
+def _page_texts(folder: Path) -> dict[int, str]:
+    try:
+        raw = (folder / "all.txt").read_text(encoding="utf-8")
+    except OSError:
+        return {}
+    out = {}
+    for chunk in raw.split("=== p.")[1:]:
+        head, _, body = chunk.partition(" ===")
+        if head.isdigit():
+            # 줄 순서는 빼고 견준다 (2단으로 다시 늘어놓은 글과 원래 순서의 글이 같게)
+            out[int(head)] = "".join(sorted(re.sub(r"\s+", "", line) for line in body.splitlines() if line.strip()))
+    return out
+
+
+def _span(pages: list[int]) -> str:
+    return f"{pages[0]}" if len(pages) == 1 else f"{pages[0]}-{pages[-1]}"
+
+
+def find_duplicates(course: Path) -> list[dict]:
+    """다른 파일끼리 같은(또는 비슷한) 쪽을 이어진 구간으로 묶는다. 한쪽이라도 시험 자료·풀이인 쌍만 본다
+    (강의자료끼리는 표지·간지처럼 같은 양식의 쪽이 많아 겹쳐도 문제가 아니다).
+    글이 둘 다 있으면 글로, 하나라도 스캔이면 생김새 지문으로 견준다."""
+    import difflib
+
+    docs = []
+    for index in sorted((course / "work" / "extracted").glob("*/*/index.json")):
+        try:
+            data = json.loads(index.read_text(encoding="utf-8"))
+        except (OSError, json.JSONDecodeError):
+            continue
+        texts = _page_texts(index.parent)
+        pages = [(p["page"], int(p["look"], 16) if p.get("look") else None, texts.get(p["page"], ""), bool(p.get("scanned")))
+                 for p in data.get("pages", [])]
+        docs.append((data.get("source", index.parent.name), pages))
+    pairs: dict[tuple[str, str, str], list[tuple[int, int]]] = {}
+    for a in range(len(docs)):
+        for b in range(a + 1, len(docs)):
+            (name_a, pages_a), (name_b, pages_b) = docs[a], docs[b]
+            if not any(f"/{g}/" in f"/{n}" for g in PAPER_GROUPS for n in (name_a, name_b)):
+                continue
+            for pa, la, ta, sa in pages_a:
+                for pb, lb, tb, sb in pages_b:
+                    d = (la ^ lb).bit_count() if la is not None and lb is not None else None
+                    if len(ta) >= LOW_TEXT and len(tb) >= LOW_TEXT:  # 둘 다 글이 있으면 글로 정한다
+                        if ta == tb:
+                            kind = "same"
+                        elif d is not None and d <= SIMILAR_LOOK and abs(len(ta) - len(tb)) <= 0.05 * max(len(ta), len(tb)):
+                            sm = difflib.SequenceMatcher(None, ta, tb, autojunk=False)
+                            same = sm.real_quick_ratio() >= 0.98 and sm.quick_ratio() >= 0.98 and sm.ratio() >= 0.98
+                            kind = "same" if same else None
+                        else:
+                            kind = None
+                    elif ta == tb and ((d is not None and d <= SAME_LOOK) or (la is None and lb is None and ta)):
+                        kind = "same"  # 글이 적은 쪽: 글이 같고 생김새도 같을 때만 (거의 빈 쪽은 글만)
+                    elif d is not None and (sa or sb):  # 스캔이 끼면 생김새로 (글이 적은 표지끼리는 견주지 않는다)
+                        kind = "same" if d <= SAME_LOOK else "similar" if d <= SIMILAR_LOOK else None
+                    else:
+                        kind = None
+                    if kind:
+                        pairs.setdefault((name_a, name_b, kind), []).append((pa, pb))
+    found = []
+    counts = {name: len(pages) for name, pages in docs}
+    for (name_a, name_b, kind), matches in sorted(pairs.items()):
+        matches.sort()
+        runs: list[list[tuple[int, int]]] = []
+        for pa, pb in matches:
+            if runs and pa == runs[-1][-1][0] + 1 and pb == runs[-1][-1][1] + 1:
+                runs[-1].append((pa, pb))
+            else:
+                runs.append([(pa, pb)])
+        for run in runs:
+            found.append({
+                "a": name_a, "a_pages": [p for p, _ in run], "a_total": counts[name_a],
+                "b": name_b, "b_pages": [p for _, p in run], "b_total": counts[name_b], "kind": kind,
+            })
+    return found
+
+
+def describe_duplicates(found: list[dict]) -> list[str]:
+    lines = []
+    for d in found:
+        a, b = Path(d["a"]).name, Path(d["b"]).name
+        whole_a, whole_b = len(d["a_pages"]) == d["a_total"], len(d["b_pages"]) == d["b_total"]
+        word = "같다" if d["kind"] == "same" else "비슷하다 (다시 스캔한 같은 쪽일 수 있다. 이미지로 확인)"
+        if whole_a and whole_b and d["kind"] == "same":
+            lines.append(f"{a} = {b}: 같은 파일이다")
+        elif whole_a and d["kind"] == "same":
+            lines.append(f"{a} 전체가 {b} p.{_span(d['b_pages'])}에 들어 있다 (합본)")
+        elif whole_b and d["kind"] == "same":
+            lines.append(f"{b} 전체가 {a} p.{_span(d['a_pages'])}에 들어 있다 (합본)")
+        else:
+            lines.append(f"{a} p.{_span(d['a_pages'])} 와 {b} p.{_span(d['b_pages'])}: {word}")
+    return lines
+
+
+DUPES_ADVICE = ("같은 시험지는 한 파일만 시험 단서의 출처로 쓴다 (낱개 파일을 쓰고 합본은 빼거나, 낱개에 없는 쪽만 합본에서 쓴다).\n"
+                "  같은 문항을 두 번 옮기면 출제 횟수가 부풀고 기출이 겹친다. 강의자료에 시험지가 섞여 있으면 input/exams/로 옮긴다.")
+
+
+def cmd_dupes(argv: list[str]) -> int:
+    ap = argparse.ArgumentParser(prog="xcram dupes", description="파일끼리 같은 쪽: 합본과 낱개 파일, 같은 시험의 다른 스캔")
+    ap.add_argument("course", type=Path)
+    ap.add_argument("--json", action="store_true")
+    opts = ap.parse_args(argv)
+    found = find_duplicates(opts.course.resolve())
+    if opts.json:
+        print(json.dumps(found, ensure_ascii=False, indent=2))
+        return 0
+    if not found:
+        print("파일끼리 겹치는 쪽이 없다.")
+        return 0
+    for line in describe_duplicates(found):
+        print(line)
+    print("\n" + DUPES_ADVICE)
+    return 0
 
 
 def extract_pptx(src: Path, out: Path) -> list[dict]:
@@ -142,14 +565,59 @@ def extract_pptx(src: Path, out: Path) -> list[dict]:
     return pages
 
 
+def _pages_list(pages: list[int]) -> str:
+    return ", ".join(map(str, pages[:15])) + (" …" if len(pages) > 15 else "")
+
+
+def _parse_rotate(course: Path, specs: list[str]) -> dict[str, dict[int, int]]:
+    """'시험.pdf:3=180', '시험:3,4=90' → {input/exams/시험.pdf: {3: 180, 4: 90}} (지금 이미지에서 더 돌릴 각도)."""
+    files = [p for g in ("lectures", "exams", "solutions") for p in sorted((course / "input" / g).glob("*.pdf"))]
+    out: dict[str, dict[int, int]] = {}
+    for spec in specs:
+        m = re.fullmatch(r"(.+):([\d,\-]+)=(-?\d+)", spec.strip())
+        if not m or int(m.group(3)) % 90:
+            sys.exit(f"오류  --rotate {spec}: '파일:쪽=각도' 꼴로 적는다 (각도는 90의 배수, 시계 방향). 예: 2023-mid.pdf:3=180")
+        name, pages, angle = m.group(1), m.group(2), int(m.group(3))
+        hits = [f for f in files if name in (f.name, f.stem)] or [f for f in files if name.lower() in f.name.lower()]
+        if len(hits) != 1:
+            sys.exit(f"오류  --rotate {spec}: '{name}'에 맞는 PDF가 {'없다' if not hits else '여럿이다'}. "
+                     f"있는 파일: {', '.join(f.name for f in files) or '(없음)'}")
+        numbers = []
+        for part in pages.split(","):
+            a, _, b = part.partition("-")
+            numbers += list(range(int(a), int(b or a) + 1))
+        out.setdefault(hits[0].relative_to(course).as_posix(), {}).update({n: angle % 360 for n in numbers})
+    return out
+
+
 def main() -> int:
     ap = argparse.ArgumentParser(description="입력 자료 → 쪽 단위 글과 이미지")
     ap.add_argument("course", type=Path)
     ap.add_argument("--force", action="store_true")
-    ap.add_argument("--ppi", type=int, default=110, help="쪽 이미지 해상도 (기본 110)")
+    ap.add_argument("--ppi", type=int, default=110, help="강의자료 쪽 이미지 해상도 (기본 110)")
+    ap.add_argument("--exam-ppi", type=int, default=EXAM_PPI, help=f"시험 자료·풀이 쪽 이미지 해상도 (기본 {EXAM_PPI}. 수식 첨자를 읽을 수 있게)")
+    ap.add_argument("--rotate", nargs="+", metavar="파일:쪽=각도",
+                    help="쪽 이미지를 지금보다 시계 방향으로 더 돌린다 (90, 180, 270). 기억해 두고 다시 뽑아도 쓴다. 예: 2023-mid.pdf:3=180, scan:2,5=90")
     opts = ap.parse_args()
 
     course = opts.course.resolve()
+    rotations = load_rotations(course)
+    redo: set[str] = set()
+    if opts.rotate:
+        for rel, turns in _parse_rotate(course, opts.rotate).items():
+            group = rel.split("/")[1]
+            index = course / "work" / "extracted" / group / Path(rel).stem / "index.json"
+            try:
+                done = {p["page"]: p.get("rotated", 0) for p in json.loads(index.read_text(encoding="utf-8"))["pages"]}
+            except (OSError, json.JSONDecodeError, KeyError):
+                done = {}
+            mine = rotations.setdefault(rel, {})
+            for page, extra in turns.items():
+                mine[str(page)] = (done.get(page, int(mine.get(str(page), 0))) + extra) % 360
+            redo.add(rel)
+        path = course / "work" / "extracted" / ROTATIONS
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(json.dumps(rotations, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
     found = False
     for group in ("lectures", "exams", "solutions"):
         for src in sorted((course / "input" / group).glob("*")):
@@ -172,28 +640,52 @@ def main() -> int:
                 continue
             out = course / "work" / "extracted" / group / src.stem
             index_path = out / "index.json"
-            if index_path.is_file() and not opts.force and index_path.stat().st_mtime >= src.stat().st_mtime:
+            if (index_path.is_file() and not opts.force and rel not in redo
+                    and index_path.stat().st_mtime >= src.stat().st_mtime):
                 print(f"{rel}: 이미 뽑음 → {out.relative_to(course).as_posix()}/")
                 continue
             out.mkdir(parents=True, exist_ok=True)
-            pages = extract_pdf(src, out, opts.ppi) if ext == ".pdf" else extract_pptx(src, out)
+            paper = group in PAPER_GROUPS
+            if ext == ".pdf":
+                pages = extract_pdf(src, out, opts.exam_ppi if paper else opts.ppi, paper, rotations.get(rel))
+            else:
+                pages = extract_pptx(src, out)
             index_path.write_text(
                 json.dumps({"source": rel, "pages": pages}, ensure_ascii=False, indent=2) + "\n", encoding="utf-8"
             )
             low = [p["page"] for p in pages if p["low_text"]]
             total = sum(p["chars"] for p in pages)
             line = f"{rel}: {len(pages)}쪽, 글자 {total}자 → {out.relative_to(course).as_posix()}/"
+            scanned = [p["page"] for p in pages if p.get("scanned")]
+            if scanned:
+                no_text = [n for n in scanned if n in low]
+                line += f"\n    스캔 쪽 {len(scanned)}개: {_pages_list(scanned)}" + (
+                    f"  (글 층이 없는 쪽 {_pages_list(no_text)}: 쪽 이미지를 보고 옮긴다)" if no_text else "  (글 층이 있지만 OCR 글이라 이미지와 견준다)")
+                low = [n for n in low if n not in scanned]
             if low:
-                shown = ", ".join(map(str, low[:15])) + (" …" if len(low) > 15 else "")
-                line += f"\n    글이 적은 쪽(이미지로 볼 것) {len(low)}개: {shown}"
+                line += f"\n    글이 적은 쪽(이미지로 볼 것) {len(low)}개: {_pages_list(low)}"
             bad = [p["page"] for p in pages if p.get("garbled")]
             if bad:
-                shown = ", ".join(map(str, bad[:15])) + (" …" if len(bad) > 15 else "")
-                line += f"\n    뽑힌 글이 깨진 쪽(수식·기호는 이미지로 볼 것) {len(bad)}개: {shown}"
+                line += f"\n    뽑힌 글이 깨진 쪽(수식·기호는 이미지로 볼 것) {len(bad)}개: {_pages_list(bad)}"
+            turned = [p for p in pages if p.get("rotated")]
+            if turned:
+                line += "\n    바로 세운 쪽: " + ", ".join(f"p.{p['page']}({p['rotated']}°" + (" 추정" if p.get("rotation_check") else "") + ")" for p in turned[:15])
+                if any(p.get("rotation_check") for p in turned):
+                    line += (f"\n      '추정'은 글 층이 없어 줄 모양으로 정한 것이다. 이미지를 보고 맞으면 "
+                             f"xcram extract <과목 폴더> --rotate {src.name}:<쪽>=0 으로 확정하고, 거꾸로면 =180")
+            cols = [p["page"] for p in pages if p.get("columns") == 2]
+            if cols:
+                line += f"\n    2단 쪽 {len(cols)}개: {_pages_list(cols)} → pNNN-L.png(왼쪽 단), pNNN-R.png(오른쪽 단). 글은 왼쪽 단 → 오른쪽 단 순서"
             print(line)
     if not found:
         print("input/lectures, input/exams, input/solutions 에 파일이 없다.")
         return 1
+    dupes = find_duplicates(course)
+    if dupes:
+        print("\n파일끼리 겹치는 쪽:")
+        for line in describe_duplicates(dupes):
+            print(f"  {line}")
+        print("  " + DUPES_ADVICE)
     return 0
 
 

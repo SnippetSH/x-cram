@@ -429,6 +429,26 @@ def cmd_check(argv: list[str]) -> int:
         sections.append(("시험 단서", [], evidence_findings(c),
                          f"출처 {len(ev['sources'])}개, 문항 {len(ev['items'])}개, 후기 언급 {len(ev['hints'])}개"))
 
+    # 3-1. 자료 파일: 파일끼리 겹치는 쪽(합본·중복), 방향을 추정한 스캔 쪽
+    from extract import describe_duplicates, find_duplicates
+
+    warnings = []
+    dupes = find_duplicates(course)
+    cited = {src.get("file") for src in (c.evidence or {}).get("sources", [])}
+    for d, line in zip(dupes, describe_duplicates(dupes)):
+        both = d["a"] in cited and d["b"] in cited
+        warnings.append(line + (" ← 두 파일이 모두 시험 단서의 출처다. 같은 문항이 두 번 들어갔는지 본다" if both else ""))
+    guessed = []
+    for src in input_sources(course, ("lectures", "exams", "solutions")):
+        pages = [p["page"] for p in (src.pages or []) if p.get("rotation_check")]
+        if pages:
+            guessed.append(f"{src.path.name} p.{', '.join(map(str, pages))}")
+    if guessed:
+        warnings.append("방향을 추정해 세운 스캔 쪽: " + "; ".join(guessed)
+                        + " (이미지를 보고 맞으면 xcram extract <과목 폴더> --rotate 파일:쪽=0, 거꾸로면 =180)")
+    if dupes or guessed:
+        sections.append(("자료 파일", [], warnings, f"겹치는 구간 {len(dupes)}개"))
+
     # 4. 연결 그래프
     graph = graph_findings(c)
     n_links = sum(1 for _, rel, _, _ in c.links if rel in ("evidence", "solves"))

@@ -470,8 +470,19 @@ def cmd_skeleton(argv: list[str]) -> int:
             continue
         out(f"{src.rel}: {len(texts)}쪽, 글자 {chars}자 → 문항 {len(rows)}개" + (
             f", 배점 합 {sum(r.get('points', 0) for r in rows):g}" if any('points' in r for r in rows) else ""))
-        if not rows:
-            out("  문항 번호를 찾지 못했다 (스캔본이거나 번호 표시가 다르다). 쪽 이미지를 보고 옮긴다.")
+        scan = [p for p in (src.pages or []) if p.get("scanned") and p.get("low_text")]
+        if scan:
+            folder = src.extracted(course).relative_to(course).as_posix()
+            shown = ", ".join(
+                f"p.{p['page']} → " + (f"p{p['page']:03d}-L.png, p{p['page']:03d}-R.png" if p.get("columns") == 2 else f"p{p['page']:03d}.png")
+                for p in scan[:12])
+            out(f"  글 층이 없는 스캔 쪽 {len(scan)}개: 이미지를 보고 문항을 옮긴다 ({folder}/)")
+            out(f"    {shown}" + (" …" if len(scan) > 12 else ""))
+            checks = [p["page"] for p in scan if p.get("rotation_check")]
+            if checks:
+                out(f"    방향을 추정해 세운 쪽 {', '.join(map(str, checks))}: 거꾸로면 xcram extract <과목 폴더> --rotate {src.path.name}:<쪽>=180")
+        elif not rows:
+            out("  문항 번호를 찾지 못했다 (번호 표시가 다르다). 쪽 이미지를 보고 옮긴다.")
         for r in rows:
             sub = ", ".join(s["part"] + (f"({s['points']:g}점)" if "points" in s else "") for s in r["parts"])
             out(f"  {r['number']}번  p.{r['page']}" + (f"  {r['points']:g}점" if "points" in r else "  배점 못 찾음")
@@ -479,7 +490,7 @@ def cmd_skeleton(argv: list[str]) -> int:
     if opts.json:
         out(json.dumps(payload, ensure_ascii=False, indent=2))
     else:
-        out("\n(글에서 번호·소문항 표시·배점만 기계적으로 끊은 뼈대다. 2단 시험지는 순서가 섞일 수 있고 그림·수식은 빠진다.")
+        out("\n(글에서 번호·소문항 표시·배점만 기계적으로 끊은 뼈대다. 2단으로 알아본 쪽은 왼쪽 단 → 오른쪽 단 순서지만, 못 알아본 쪽은 순서가 섞일 수 있고 그림·수식은 빠진다.")
         out(" 쪽 이미지와 견줘 원문을 맞춘 뒤 work/exam_evidence.json에 옮긴다: --json이 옮겨 붙일 꼴을 준다)")
     return 0
 
