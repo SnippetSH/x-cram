@@ -1,6 +1,6 @@
 # x-cram · x-tutor
 
-[English](README.en.md)
+[![English](https://img.shields.io/badge/English-30363d?style=for-the-badge)](README.en.md) [![release](https://img.shields.io/github/v/release/SnippetSH/x-cram?style=for-the-badge&label=release&labelColor=30363d&color=484f58)](https://github.com/SnippetSH/x-cram/releases/latest) [![license](https://img.shields.io/github/license/SnippetSH/x-cram?style=for-the-badge&labelColor=30363d&color=484f58)](LICENSE)
 
 시험 공부용 에이전트 스킬 두 개. Claude Code, Antigravity, Codex 등 에이전트 기반 AI로 사용 가능.
 

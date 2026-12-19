@@ -1,6 +1,6 @@
 # x-cram · x-tutor
 
-[한국어](README.md)
+[![한국어](https://img.shields.io/badge/%ED%95%9C%EA%B5%AD%EC%96%B4-30363d?style=for-the-badge)](README.md) [![release](https://img.shields.io/github/v/release/SnippetSH/x-cram?style=for-the-badge&label=release&labelColor=30363d&color=484f58)](https://github.com/SnippetSH/x-cram/releases/latest) [![license](https://img.shields.io/github/license/SnippetSH/x-cram?style=for-the-badge&labelColor=30363d&color=484f58)](LICENSE)
 
 Two agent skills for exam prep. They work with agent-based AI tools such as Claude Code, Antigravity, and Codex.
 
