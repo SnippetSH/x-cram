@@ -461,7 +461,8 @@ def cmd_skeleton(argv: list[str]) -> int:
         if not texts:
             out(f"{src.rel}: 아직 추출하지 않았다 (xcram extract <과목 폴더>)")
             continue
-        rows = skeleton(texts)
+        junk = {p["page"] for p in (src.pages or []) if p.get("unreadable")}
+        rows = skeleton({n: t for n, t in texts.items() if n not in junk})  # 읽을 수 없는 글 층은 문항으로 끊지 않는다
         chars = sum(len(t) for t in texts.values())
         if opts.json:
             payload.append({"file": src.rel, "items": [
@@ -470,18 +471,18 @@ def cmd_skeleton(argv: list[str]) -> int:
             continue
         out(f"{src.rel}: {len(texts)}쪽, 글자 {chars}자 → 문항 {len(rows)}개" + (
             f", 배점 합 {sum(r.get('points', 0) for r in rows):g}" if any('points' in r for r in rows) else ""))
-        scan = [p for p in (src.pages or []) if p.get("scanned") and p.get("low_text")]
+        scan = [p for p in (src.pages or []) if (p.get("scanned") and p.get("low_text")) or p.get("unreadable")]
         if scan:
             folder = src.extracted(course).relative_to(course).as_posix()
             shown = ", ".join(
                 f"p.{p['page']} → " + (f"p{p['page']:03d}-L.png, p{p['page']:03d}-R.png" if p.get("columns") == 2 else f"p{p['page']:03d}.png")
                 for p in scan[:12])
-            out(f"  글 층이 없는 스캔 쪽 {len(scan)}개: 이미지를 보고 문항을 옮긴다 ({folder}/)")
+            out(f"  글 층이 없거나 읽을 수 없는 쪽 {len(scan)}개: 이미지를 보고 문항을 옮긴다 ({folder}/)")
             out(f"    {shown}" + (" …" if len(scan) > 12 else ""))
             checks = [p["page"] for p in scan if p.get("rotation_check")]
             if checks:
                 out(f"    방향을 추정해 세운 쪽 {', '.join(map(str, checks))}: 거꾸로면 xcram extract <과목 폴더> --rotate {src.path.name}:<쪽>=180")
-        elif not rows:
+        if not rows and len(scan) < len(texts):
             out("  문항 번호를 찾지 못했다 (번호 표시가 다르다). 쪽 이미지를 보고 옮긴다.")
         for r in rows:
             sub = ", ".join(s["part"] + (f"({s['points']:g}점)" if "points" in s else "") for s in r["parts"])

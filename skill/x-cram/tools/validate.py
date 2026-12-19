@@ -355,6 +355,14 @@ def _load_evidence(course: Course) -> None:
         if x["source"] not in source_ids:
             course.errors.append(f"exam_evidence.json: {x['id']}: 출처 '{x['source']}'가 sources에 없다")
 
+    # 뽑기에서 깨진 글을 그대로 옮겼는가 (위첨자·꺾쇠가 '?'로 바뀐 것 등): 비슷한 문제 찾기와 변형이 이 글을 쓴다
+    from textkit import broken_transcription
+
+    for x in ev["items"]:
+        bit = broken_transcription(" ".join([x.get("text", ""), *x.get("choices", [])]))
+        if bit:
+            course.warnings.append(f"exam_evidence.json: {x['id']}: 옮긴 글에 깨진 흔적이 있다: …{bit}… (쪽 이미지를 보고 원문대로 고친다)")
+
     # 문제가 가리키는 단서가 실제로 있는지
     evidence_ids = {x["id"] for x in ev["items"] + ev["hints"]}
     for qid, q in sorted(course.questions.items()):

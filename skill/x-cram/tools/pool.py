@@ -23,6 +23,7 @@ from collections import Counter, defaultdict
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+from textkit import split_parts  # noqa: E402
 from validate import Course, load_course, set_names, set_path  # noqa: E402
 from verify import verification_states  # noqa: E402
 
@@ -250,6 +251,97 @@ def _jaccard(a: set, b: set) -> float:
     return len(a & b) / len(a | b) if a and b else 0.0
 
 
+# ── 수식의 꼴 ──
+# 수학 문제는 글이 짧고 핵심이 식이라 글자 유사도로는 "곡선만 조금 바꾼 같은 문제"를 놓친다.
+# 식을 낱말(이름, 수, 연산자)로 끊어 견주고, 수를 가린 꼴로도 견준다 (계수만 바꾼 것을 잡는다).
+
+_SUPERSCRIPT = str.maketrans({"⁰": "^0", "¹": "^1", "²": "^2", "³": "^3", "⁴": "^4", "⁵": "^5", "⁶": "^6", "⁷": "^7", "⁸": "^8", "⁹": "^9",
+                              "⟨": "(", "⟩": ")", "〈": "(", "〉": ")", "⟪": "(", "⟫": ")", "−": "-", "·": "*", "×": "*"})
+_MATH_TOKEN = re.compile(r"[a-z]+|\d+(?:\.\d+)?|[\^*/+\-=(),]")
+_MATH_WORDS = {"sqrt", "sin", "cos", "tan", "ln", "log", "exp", "frac", "pi", "integral", "sum", "lim", "dif", "partial", "nabla"}
+
+
+def _math_tokens(text: str, typst: bool) -> list[str]:
+    """식 부분을 낱말로. Typst 글은 $…$ 안만, 시험지 글은 전부 (수식이 글과 섞여 뽑힌다)."""
+    if typst:
+        text = " ".join(re.findall(r"\$([^$]*)\$", text))
+    else:
+        text = re.sub(r"(?m)^\s*\(?[a-z0-9]{1,2}[.)]\s*", " ", text)  # 소문항 표시 (a) 1.
+    text = text.translate(_SUPERSCRIPT).lower().replace("<", "(").replace(">", ")")
+    tokens = _MATH_TOKEN.findall(text)
+    ops = set("^*/+-=(),")
+
+    def keep(i: int, t: str) -> bool:
+        if t[0].isdigit() or t in ops or t in _MATH_WORDS:
+            return True
+        if len(t) > 1:
+            return False  # 영어 낱말(find, the, of)은 식이 아니다
+        # 한 글자 이름은 식 안에 있을 때만 (관사 a, 'C at the point'의 C는 뺀다)
+        near = [tokens[j] for j in (i - 1, i + 1) if 0 <= j < len(tokens)]
+        return any(n in ops or n[0].isdigit() for n in near)
+
+    return [t for i, t in enumerate(tokens) if keep(i, t)]
+
+
+def _math_grams(tokens: list[str], mask: bool = False, n: int = 3) -> set[tuple]:
+    if mask:
+        tokens = ["N" if t[0].isdigit() else t for t in tokens]
+    return {tuple(tokens[i:i + n]) for i in range(max(len(tokens) - n + 1, 0))}
+
+
+MATH_SAME = 0.6  # 수를 가린 식의 꼴이 이만큼 들어 있고 (짧은 쪽의 식 조각 가운데 긴 쪽에도 있는 비율)
+MATH_RAW = 0.6  # 수를 가리지 않은 식의 두 낱말 묶음도 이만큼 들어 있고
+MATH_ASK = 0.75  # 묻는 말(curvature, 접평면, 극값 …)도 이만큼 같아야 "계수만 바꾼 같은 문제" 후보로 본다
+MATH_PROSE = 0.15
+
+_ASK_STOP = set("""find evaluate compute determine calculate show prove explain write give given using use with from that this
+these those there their then than when where which what each every following function functions value values point points
+curve curves number numbers following answer exact form your into onto about between such only also must does have
+다음 구하시오 구하라 구하여라 함수 점에서 값을 값은 있다 이다 하자 대하여 대한 위의 주어진 다음의""".split())
+
+
+def _ask_words(text: str) -> set[str]:
+    """식을 뺀 글에서 무엇을 묻는지 드러내는 낱말 (curvature, osculating, 접평면, 극값)."""
+    text = re.sub(r"\$[^$]*\$", " ", text).lower()
+    words = re.findall(r"[a-z]{4,}|[가-힣]{2,}", text)
+    return {w for w in words if w not in _ASK_STOP}
+
+
+def _asks_same(mine: str, other: str) -> float:
+    """내 문제의 묻는 말이 다른 글에 든 비율 (낱말 앞부분이 같으면 같다: point/points, 곡률/곡률을)."""
+    words = _ask_words(mine)
+    if not words:
+        return 0.0
+    other = re.sub(r"\$[^$]*\$", " ", other).lower()
+    return sum(1 for w in words if w[: max(4, len(w) - 2)] in other) / len(words)
+
+
+def _same_math(a_tokens: list[str], b_tokens: list[str], a_text: str, b_text: str) -> float | None:
+    """식의 꼴이 같고(수를 가려도, 가리지 않아도) 묻는 말도 같으면 꼴 점수, 아니면 None."""
+    if min(len(a_tokens), len(b_tokens)) < MATH_MIN_TOKENS:
+        return None
+    form = _contained(_math_grams(a_tokens, mask=True), _math_grams(b_tokens, mask=True))
+    raw = _contained(_math_grams(a_tokens, n=2), _math_grams(b_tokens, n=2))
+    if form >= MATH_SAME and raw >= MATH_RAW and _asks_same(a_text, b_text) >= MATH_ASK:
+        return form
+    return None
+
+
+def _contained(a: set, b: set) -> float:
+    """짧은 쪽이 긴 쪽에 든 비율. 시험 문항은 소문항·조건이 더 붙어 있어 Jaccard로는 작게 나온다."""
+    small, big = (a, b) if len(a) <= len(b) else (b, a)
+    return len(small & big) / len(small) if small else 0.0
+MATH_MIN_TOKENS = 8  # 식이 이보다 짧으면 식으로 견주지 않는다
+
+
+def _item_parts(item: dict) -> list[str]:
+    """시험 문항을 견줄 단위로: 문항 전체, 그리고 소문항이 있으면 '공통 발문 + 소문항' 하나씩.
+    문항 하나에 소문항이 여럿이면 한 소문항만 닮은 문제가 전체와는 덜 닮아 보이기 때문이다."""
+    text = item["text"] + " " + " ".join(item.get("choices", []))
+    head, parts = split_parts(item["text"])
+    return [text] + [head + "\n" + body for _, body in parts]
+
+
 def _question_text(q: dict) -> str:
     return q["stem"] + " " + " ".join(q.get("choices", []))
 
@@ -336,11 +428,14 @@ def cmd_similar(argv: list[str]) -> int:
         prose, code = _split(_question_text(q))
         feats[qid] = (_grams(prose), _grams(code))
     langs = {qid: _lang(q["stem"]) for qid, q in course.questions.items()}
+    math = {qid: _math_tokens(_question_text(q), typst=True) for qid, q in course.questions.items()}
     evidence = {}
+    item_parts = {}
     items = {item["id"]: item for item in (course.evidence or {}).get("items", [])}
     for eid, item in items.items():
         prose, code = _split(item["text"])
         evidence[eid] = (_grams(prose), _grams(code))
+        item_parts[eid] = [(_grams(_split(t)[0]), _math_tokens(t, typst=False)) for t in _item_parts(item)]
     item_langs = {eid: _lang(item["text"]) for eid, item in items.items()}
 
     rows = []
@@ -375,6 +470,11 @@ def cmd_similar(argv: list[str]) -> int:
             elif both_code and prose >= opts.threshold and code < 0.6:
                 # 발문 문장은 판에 박은 꼴이고("다음 코드를 실행한 뒤 …") 실린 코드가 다르다
                 rows.append((code * 0.5, f"{a} ↔ {b}", prose, code, "발문은 비슷하지만 코드가 다르다 (괜찮다)"))
+            elif prose < opts.threshold and prose >= MATH_PROSE and (
+                    form := _same_math(math[a], math[b], _question_text(qa), _question_text(qb))):
+                note = "수치 변형으로 표시됨 (같은 세트에 넣지 않는다)" if related else \
+                    f"식의 꼴이 같다 (수를 가리면 {form:.2f}). 계수·수치만 바꾼 같은 문제인지 확인"
+                rows.append((form, f"{a} ↔ {b}", prose, code, note))
             elif prose >= opts.threshold:
                 note = "수치 변형으로 표시됨 (같은 세트에 넣지 않는다)" if related else (
                     "사실상 같은 문제" if prose >= 0.75 else "비슷함. 묻는 것이 다른지 확인"
@@ -385,10 +485,21 @@ def cmd_similar(argv: list[str]) -> int:
             elif code >= SAME_CODE and both_code:
                 rows.append((code * 0.5, f"{a} ↔ {b}", prose, code, "같은 코드를 싣고 다른 것을 묻는다 (괜찮다)"))
         for eid, (ep, ec) in evidence.items():
-            prose = _jaccard(feats[a][0], ep)
+            # 문항 전체와, 소문항 하나씩과 견주어 가장 닮은 것
+            prose, form, part = _jaccard(feats[a][0], ep), 0.0, 0
+            parts = _item_parts(items[eid])
+            for k, (pg, toks) in enumerate(item_parts[eid]):
+                p_prose = _jaccard(feats[a][0], pg)
+                p_form = _same_math(math[a], toks, _question_text(course.questions[a]), parts[k]) or 0.0
+                if (p_form, p_prose) > (form, prose):
+                    prose, form, part = max(prose, p_prose), p_form, k
+            where = "" if part == 0 else f" (소문항 {part})"
             if prose >= opts.threshold:
                 note = "시험 단서와 거의 같다. 변형이 충분한지 확인" if prose >= 0.75 else "시험 단서와 비슷함"
-                rows.append((prose, f"{a} ↔ {eid}", prose, _jaccard(feats[a][1], ec), note))
+                rows.append((prose, f"{a} ↔ {eid}{where}", prose, _jaccard(feats[a][1], ec), note))
+            elif form and prose >= MATH_PROSE:
+                rows.append((form, f"{a} ↔ {eid}{where}", prose, 0.0,
+                             f"식의 꼴이 같다 (수를 가리면 {form:.2f}). 계수·수치만 바꾼 같은 문제인지 확인"))
             elif _differ(langs[a], item_langs[eid]):
                 qa, item = course.questions[a], items[eid]
                 if eid not in qa["origin"].get("modeled_on", []):

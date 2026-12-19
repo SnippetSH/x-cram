@@ -46,6 +46,24 @@ def garble_stats(text: str) -> dict:
             "lines": len(lines), "single": single, "single_ratio": single / max(len(lines), 1)}
 
 
+UNREADABLE_RATIO = 0.6  # 깨진 글자가 이만큼을 넘으면 글 층이 쓸모없다 (글꼴에 글자 정보가 없는 옛 PDF)
+
+
+def unreadable(text: str) -> bool:
+    """글 층이 있지만 거의 다 깨진 기호라 읽을 수 없는 쪽. 스캔처럼 이미지로 옮긴다."""
+    st = garble_stats(text)
+    return st["chars"] >= 20 and st["bad_ratio"] >= UNREADABLE_RATIO
+
+
+def broken_transcription(text: str) -> str:
+    """옮겨 적은 글에 뽑기에서 깨진 흔적이 남았으면 그 조각, 아니면 ''.
+    (위첨자·꺾쇠가 '?'로 바뀐 'r(t)=?t,t?,t??', 대체 문자, 제어 문자)"""
+    m = re.search(r"[\ufffd\x00-\x08\x0b\x0c\x0e-\x1f]|\?\?|\?(?=[\w,)\]⟩}])|(?<=[,(⟨=])\?", text)
+    if not m:
+        return ""
+    return text[max(0, m.start() - 12): m.end() + 12].replace("\n", " ")
+
+
 def garbled(text: str) -> str:
     """깨진 쪽이면 이유를 한 마디로, 아니면 ''. 글자 수가 많아도 수식·글꼴이 깨졌으면 이미지를 봐야 한다."""
     st = garble_stats(text)
@@ -131,7 +149,7 @@ def words(text: str, stop: bool = True) -> list[str]:
     return found
 
 
-_NUM = re.compile(r"0x[0-9a-f_]+|0b[01_]+|\d[\d,_.]*")
+_NUM = re.compile(r"0x[0-9a-f_]+|0b[01_]+|\d{1,3}(?:,\d{3})+(?:\.\d+)?|\d+(?:[._]\d+)*")  # 1,000은 한 수, (3,2,1)은 세 수
 _NAMED = re.compile(r"\b([a-z]{1,3})\d+\b")  # r0, r12, x1, q3: 번호만 다른 이름
 _SINGLE = re.compile(r"(?<![a-z0-9])[a-z](?![a-z0-9])")  # 한 글자 이름 (x, y, n)
 _PART_MARK = re.compile(r"(?m)^\s*\(?(?:[a-z]|\d{1,2}|[ㄱ-ㅎ]|[가나다라마바사아자차카타파하])\s*[.):]\s*")

@@ -36,7 +36,7 @@ import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from textkit import garbled  # noqa: E402
+from textkit import garbled, unreadable  # noqa: E402
 
 LOW_TEXT = 80  # 이보다 글자가 적은 쪽은 그림 위주로 본다
 IMAGE_EXT = {".jpg", ".jpeg", ".png", ".webp", ".heic"}
@@ -393,6 +393,7 @@ def extract_pdf(src: Path, out: Path, ppi: int, paper: bool = False, fixed: dict
             n_images = len(page.get_images())
             n_drawings = len(page.get_drawings())
             broken = garbled(text)
+            useless = bool(text) and unreadable(text)
             look = look_hash(gray)
             pages.append({
                 "page": i,
@@ -401,6 +402,7 @@ def extract_pdf(src: Path, out: Path, ppi: int, paper: bool = False, fixed: dict
                 "drawings": n_drawings,
                 "low_text": len(text) < LOW_TEXT,
                 **({"garbled": broken} if broken else {}),
+                **({"unreadable": True} if useless else {}),
                 **({"scanned": True} if scanned else {}),
                 **({"rotated": turn} if turn else {}),
                 **({"rotation_check": True} if guessed else {}),
@@ -664,7 +666,11 @@ def main() -> int:
                 low = [n for n in low if n not in scanned]
             if low:
                 line += f"\n    글이 적은 쪽(이미지로 볼 것) {len(low)}개: {_pages_list(low)}"
-            bad = [p["page"] for p in pages if p.get("garbled")]
+            junk = [p["page"] for p in pages if p.get("unreadable")]
+            if junk:
+                line += (f"\n    글 층을 읽을 수 없는 쪽 {len(junk)}개: {_pages_list(junk)}  (글꼴에 글자 정보가 없어 기호만 뽑힌다. "
+                         "스캔처럼 쪽 이미지를 보고 옮긴다)")
+            bad = [p["page"] for p in pages if p.get("garbled") and not p.get("unreadable")]
             if bad:
                 line += f"\n    뽑힌 글이 깨진 쪽(수식·기호는 이미지로 볼 것) {len(bad)}개: {_pages_list(bad)}"
             turned = [p for p in pages if p.get("rotated")]
