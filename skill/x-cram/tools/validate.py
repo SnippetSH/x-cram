@@ -496,6 +496,12 @@ def _check_question(course: Course, q: dict) -> None:
         for c in picks:
             if c > len(q["choices"]):
                 course.errors.append(f"{qid}: 정답 {c}번이 보기 개수({len(q['choices'])})를 넘는다")
+    if "math" in q["answer"] and PLACEHOLDER not in q["answer"]["math"]:
+        from mathcheck import check_readable
+
+        why = check_readable(q["answer"]["math"], q["answer"].get("form"))
+        if why:
+            course.errors.append(f"{qid}: answer.math를 읽지 못했다: {why} (xcram mathcheck로 확인한다)")
     if "variant_of" in q and not (course.path / "questions" / f"{q['variant_of']}.json").is_file():
         course.errors.append(f"{qid}: variant_of가 가리키는 {q['variant_of']}가 없다")
     if "rubric" in q and "points" in q:

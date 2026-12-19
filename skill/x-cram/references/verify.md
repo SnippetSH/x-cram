@@ -6,7 +6,7 @@
 |---|---|
 | `mcq`, `ox`, `short`, `calc`, `code` | `blind_solve`, `source_support` |
 | `essay` | `blind_solve`, `rubric`, `source_support` |
-| `solution_check`가 있으면 | + `recompute`(계산) 또는 `execute`(그 밖) |
+| `solution_check`가 있으면 | + `recompute`(계산, 수식 정답 `answer.math`가 있는 문제) 또는 `execute`(그 밖) |
 | `figures`가 있으면 | + `figure_check` |
 | `sources`가 빈 예상 문제 (강의자료 없는 과목, 강의 범위 밖) | 위 조합에서 `source_support`를 뺀다 |
 | 기출 (`origin.kind: "past"`) | 위 표 대신 `transcription`(원문 대조) + 정답을 확정했으면 `blind_solve` + 서술형이면 `rubric` + `sources`가 있으면 `source_support`. 판정도 다르다: [past.md](past.md) 5절 |
@@ -56,7 +56,10 @@ xcram verify prepare <과목 폴더>
 xcram verify grade <과목 폴더>
 ```
 
-객관식·OX·계산은 자동 채점된다. "판정 필요"로 나온 것(단답 표기 차이, 서술, 코드)은
+객관식·OX·계산과 수식 정답(`answer.math`)이 있는 문제는 자동 채점된다. 수식은 SymPy로 동치를 본다
+(같은 평면의 다른 방정식, 순서가 다른 해, 상수배인 방향 벡터도 통과). 푼 답을 식으로 읽지 못하면 "판정 필요"로 돌아오고,
+판정 파일에 `mathcheck` 까닭이 있다. 직접 견줄 때는 `xcram mathcheck "<푼 답>" "<정답>"`.
+"판정 필요"로 나온 것(단답 표기 차이, 서술, 코드)은
 `work/verify/judge/<id>.json`의 정답과 푼 답을 비교해 기록한다:
 
 ```bash

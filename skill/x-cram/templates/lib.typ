@@ -240,7 +240,7 @@
   } else if q.type == "short" {
     markup(a.text)
   } else if q.type == "calc" {
-    [#str(a.value)]
+    if "text" in a { markup(a.text) } else [#str(a.value)]
     if "unit" in a [#h(0.2em)#markup(a.unit)]
   } else {
     [#labels.essay]

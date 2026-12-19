@@ -372,6 +372,22 @@
                   "type": "string"
                 },
                 "description": "정답으로 인정하는 다른 표기"
+              },
+              "math": {
+                "type": "string",
+                "minLength": 1,
+                "description": "기계가 견줄 정답 식 (SymPy 문법에 가깝게: sqrt(2)/2, x^2 + 2x, {1, -2}, (1, 2, 3), x + 2y - z = 3, (1+4t, 2+5t, 3+6t)). 가리고 푼 답과 확인 스크립트의 출력을 수식 동치로 채점한다. xcram mathcheck로 미리 견줘 볼 수 있다"
+              },
+              "form": {
+                "enum": [
+                  "expr",
+                  "set",
+                  "tuple",
+                  "direction",
+                  "equation",
+                  "line"
+                ],
+                "description": "math의 꼴. 없으면 식의 모양으로 정한다. expr 식 / set 해의 모임(순서 무관) / tuple 벡터·점 / direction 상수배까지 같은 방향 / equation 상수배까지 같은 방정식(평면 등) / line 공간의 직선"
               }
             }
           }
@@ -405,6 +421,27 @@
                 "type": "number",
                 "minimum": 0,
                 "description": "허용 상대 오차"
+              },
+              "math": {
+                "type": "string",
+                "minLength": 1,
+                "description": "기계가 견줄 정답 식 (SymPy 문법에 가깝게: sqrt(2)/2, x^2 + 2x, {1, -2}, (1, 2, 3), x + 2y - z = 3, (1+4t, 2+5t, 3+6t)). 가리고 푼 답과 확인 스크립트의 출력을 수식 동치로 채점한다. xcram mathcheck로 미리 견줘 볼 수 있다"
+              },
+              "form": {
+                "enum": [
+                  "expr",
+                  "set",
+                  "tuple",
+                  "direction",
+                  "equation",
+                  "line"
+                ],
+                "description": "math의 꼴. 없으면 식의 모양으로 정한다. expr 식 / set 해의 모임(순서 무관) / tuple 벡터·점 / direction 상수배까지 같은 방향 / equation 상수배까지 같은 방정식(평면 등) / line 공간의 직선"
+              },
+              "text": {
+                "type": "string",
+                "minLength": 1,
+                "description": "정답 칸에 찍을 표기 (Typst 마크업). 없으면 value를 찍는다. 정확한 값(√2/2)을 보이고 싶을 때"
               }
             }
           }

@@ -39,6 +39,7 @@ PowerShell·cmd는 `<스킬 폴더>\xcram.cmd <명령> ...`. 실행 권한이 �
 | `xcram figure <과목 폴더> [id]` | 그림 생성·규칙 검사·미리보기 |
 | `xcram build <과목 폴더> [--style S] [--all-styles] [--font 글꼴\|default] [--summary] [--set 이름]` | 문제편·해설편·요약집 PDF (`output/`에 모인다) |
 | `xcram verify status\|prepare\|grade\|recompute\|record <과목 폴더> …` | 검증 |
+| `xcram mathcheck "답" "정답" [--form F]` | 수식 답이 같은지 SymPy로 판정 (식, 해의 모임, 벡터, 방향, 방정식, 공간의 직선) |
 | `xcram pool <과목 폴더>` | 이미 낸 문제를 토픽·각도별로 보기, 다음 회차와 다음 문제 id |
 | `xcram similar <과목 폴더> [id]` | 서로 비슷한 문제, 시험 단서와 비슷한 문제 찾기. 언어가 다른 쌍은 읽고 판단할 후보로 보여준다 |
 | `xcram draw <과목 폴더> [--count N] [--lectures 파일…] [--topics 토픽…] [--rounds 회차…] [--origin past\|made] [--scope 이름]` | 풀에서 뽑아 새 세트 만들기. 범위를 주면 그 안에서만 |

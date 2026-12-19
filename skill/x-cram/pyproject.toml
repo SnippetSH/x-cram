@@ -9,4 +9,5 @@ dependencies = [
     "pymupdf>=1.24",
     "python-pptx>=1.0",
     "schemdraw>=0.19",
+    "sympy>=1.12",
 ]

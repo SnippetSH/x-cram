@@ -10,6 +10,7 @@
     xcram build <과목 폴더> [--style workbook|csat|plain] [--all-styles] [--font 글꼴|default] [--watch]   PDF는 output/ 에
     xcram build <과목 폴더> --set <이름>   다른 세트(sets/<이름>.json) 뽑기
     xcram verify status|prepare|grade|recompute|record <과목 폴더> ...
+    xcram mathcheck "답" "정답" [--form expr|set|tuple|direction|equation|line]   수식 답이 같은지 (SymPy)
     xcram pool <과목 폴더>             이미 낸 문제를 토픽·각도별로 보기, 다음 회차와 다음 문제 id
     xcram similar <과목 폴더> [id ...] 서로 비슷한 문제, 시험 단서와 비슷한 문제 찾기
     xcram draw <과목 폴더> --count N [--seed S] [--avoid 세트 ...] [--scope 이름]   풀에서 뽑아 새 세트 만들기
@@ -224,6 +225,10 @@ def main() -> int:
         from insight import COMMANDS
 
         return COMMANDS[cmd](rest)
+    if cmd == "mathcheck":
+        from mathcheck import main as mathcheck_main
+
+        return mathcheck_main(rest)
     if cmd == "dupes":
         from extract import cmd_dupes
 

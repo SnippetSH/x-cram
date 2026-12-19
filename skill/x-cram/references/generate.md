@@ -45,6 +45,8 @@
 - 서술형은 `answer.model`(모범답안)과 `rubric`(배점 합 = `points`).
 - 계산 문제는 수치를 `params`에 두고, 정답을 다시 계산하는 `solution_check` 스크립트를 쓴다
   (마지막 줄에 숫자만 출력. 예: 스킬 폴더의 `examples/demo/assets/q-0003/check.py`).
+- 답이 수 하나가 아닌 수학 문제(정확한 무리수·분수, 함수식, 벡터, 평면·직선의 방정식, 해 여럿)는 `answer.math`에 식을 적는다.
+  채점이 수식 동치로 된다 ([authoring.md](authoring.md)의 "수식 정답").
 - 코드는 raw 블록으로: JSON 문자열 안에 줄바꿈 `\n`과 함께 ```` ```asm ... ``` ````.
 - 그림이 필요하면 `figures`에 선언하고 [figure.md](figure.md) 절차로 만든다.
 - 새 문제의 `status`는 `"draft"`, `rev`는 1. `verified`는 검증 도구만 붙인다.

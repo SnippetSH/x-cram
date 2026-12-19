@@ -69,12 +69,17 @@ def required_methods(q: dict, profile: dict | None = None) -> list[str]:
         if not q["sources"]:  # 강의 근거가 없는 예상 문제(기출 전용 과목, 강의 범위 밖): 대조할 강의 쪽이 없다
             methods = [m for m in methods if m != "source_support"]
     if "solution_check" in q:
-        m = "recompute" if q["type"] == "calc" else "execute"
+        m = "recompute" if recomputes(q) else "execute"
         if m not in methods:
             methods.append(m)
     if q.get("figures") and "figure_check" not in methods:
         methods.append("figure_check")
     return methods
+
+
+def recomputes(q: dict) -> bool:
+    """확인 스크립트의 출력을 정답과 견주는가 (계산 문제, 수식 정답이 있는 문제). 아니면 성공 여부만 본다."""
+    return q["type"] == "calc" or "math" in q.get("answer", {})
 
 
 def past_methods(q: dict) -> list[str]:
@@ -224,6 +229,15 @@ def cmd_status(course: Course, opts) -> int:
 
 # ── prepare: 정답을 가린 묶음 ───────────────────────────────
 
+MATH_FORMAT = {
+    "expr": '수식 문자열. 예: "sqrt(2)/2", "3*x^2 - 2*x", "pi/4", "exp(2*x)", "log(x)"',
+    "set": '해를 모두 담은 모임 문자열. 예: "{2, -3}" (순서 무관)',
+    "tuple": '성분을 차례로. 예: "(1, -2, 3)"',
+    "direction": '방향 벡터. 예: "(1, -2, 3)" (상수배는 같은 방향으로 친다)',
+    "equation": '방정식 문자열. 예: "x + 2*y - z = 3"',
+    "line": '직선. 예: "(1+4*t, 2+5*t, 3+6*t)" 또는 "(x-1)/4 = (y-2)/5 = (z-3)/6"',
+}
+
 ANSWER_FORMAT = {
     "mcq": '보기 번호(1부터). 예: 3  /  복수 정답이면 [2, 4]',
     "ox": "JSON 불리언. 문장이 참이면 true, 거짓이면 false (따옴표 없이)",
@@ -273,7 +287,7 @@ def cmd_prepare(course: Course, opts) -> int:
             "points": q.get("points"),
             "stem": q["stem"],
             "image": f"work/verify/blind/{qid}.png",
-            "answer_format": ANSWER_FORMAT[q["type"]],
+            "answer_format": answer_format(q),
         }
         if "choices" in q:
             packet["choices"] = q["choices"]
@@ -314,6 +328,28 @@ def cmd_prepare(course: Course, opts) -> int:
 # ── grade: 가리고 푼 답 채점 ─────────────────────────────────
 
 
+def answer_format(q: dict) -> str:
+    """가리고 푸는 쪽에 알려 줄 답의 꼴. 수식 정답이 있으면 그 꼴을 알려 기계가 견줄 수 있게 한다."""
+    key = q["answer"]
+    if "math" not in key:
+        return ANSWER_FORMAT[q["type"]]
+    from mathcheck import guess_form
+
+    form = key.get("form") or guess_form(key["math"])
+    note = "SymPy 문법(곱셈 *, 거듭제곱 ^ 또는 **, sqrt, pi, exp, log)으로 쓰면 기계가 채점한다"
+    if q["type"] == "calc":
+        return f"{MATH_FORMAT[form]}. 정확한 값으로 (어림한 소수도 된다). {note}. 단위는 \"unit\"에 따로"
+    return f"{MATH_FORMAT[form]}. {note}"
+
+
+def _math_match(got, key: dict) -> tuple[bool | None, str]:
+    from mathcheck import equivalent
+
+    if got is None or (isinstance(got, str) and not got.strip()):
+        return None, "답이 비었다"
+    return equivalent(got, key["math"], key.get("form"))
+
+
 def _norm(text) -> str:
     return re.sub(r"[\s$\"'`.,()\[\]{}_*\\]+", "", str(text)).lower()
 
@@ -351,7 +387,14 @@ def cmd_grade(course: Course, opts) -> int:
         extra = {"solver_answer": got, "confidence": ans.get("confidence")}
 
         match: bool | None
-        if q["type"] == "mcq":
+        how = ""
+        if "math" in key and q["type"] in ("calc", "short"):
+            if q["type"] == "calc" and "value" in key and _num_close(got, key["value"], key.get("tolerance", 0.01)):
+                match = True
+            else:
+                match, how = _math_match(got, key)
+                extra["mathcheck"] = how
+        elif q["type"] == "mcq":
             match = _as_set(got) == _as_set(key["choice"])
         elif q["type"] == "ox":
             match = isinstance(got, bool) and got == key["ox"]
@@ -378,12 +421,12 @@ def cmd_grade(course: Course, opts) -> int:
             _record(course, qid, "blind_solve", "pass", "가리고 푼 답이 정답과 같다", extra)
             graded.append((qid, "통과"))
         elif match is False:
-            _record(course, qid, "blind_solve", "fail", f"가리고 푼 답 {got!r} ≠ 정답 {_key_text(q)}", extra)
+            _record(course, qid, "blind_solve", "fail", f"가리고 푼 답 {got!r} ≠ 정답 {_key_text(q)}" + (f" ({how})" if how else ""), extra)
             graded.append((qid, "탈락(답 불일치)"))
         else:
             _write(judge_dir / f"{qid}.json", {
                 "id": qid, "type": q["type"], "stem": q["stem"], "key": key, "rubric": q.get("rubric"),
-                "solver_answer": got, "solver_reasoning": ans.get("reasoning", ""),
+                "solver_answer": got, "solver_reasoning": ans.get("reasoning", ""), **({"mathcheck": how} if how else {}),
             })
             need_judge.append(qid)
 
@@ -415,6 +458,8 @@ def _key_text(q: dict) -> str:
         return str(a["choice"])
     if q["type"] == "ox":
         return "true" if a["ox"] else "false"
+    if "math" in a:
+        return a["math"]
     if q["type"] == "calc":
         return f"{a['value']} {a.get('unit', '')}".strip()
     return a.get("text") or a.get("model", "")
@@ -429,7 +474,7 @@ def cmd_recompute(course: Course, opts) -> int:
         q = course.questions[qid]
         if "solution_check" not in q:
             continue
-        method = "recompute" if q["type"] == "calc" else "execute"
+        method = "recompute" if recomputes(q) else "execute"
         script = course.path / q["solution_check"]
         env = {
             **os.environ,
@@ -454,9 +499,19 @@ def cmd_recompute(course: Course, opts) -> int:
             done.append((qid, "통과"))
             continue
         lines = [ln for ln in r.stdout.strip().splitlines() if ln.strip()]
-        want = q["answer"]["value"]
         got = lines[-1].strip() if lines else ""
-        if _num_close(got, want, q["answer"].get("tolerance", 0.01)):
+        key = q["answer"]
+        if "math" in key and not (q["type"] == "calc" and "value" in key and _num_close(got, key["value"], key.get("tolerance", 0.01))):
+            same, how = _math_match(got, key)
+            if same:
+                _record(course, qid, method, "pass", f"다시 계산한 식 {got} = 정답 {key['math']} ({how})", {"computed": got})
+                done.append((qid, f"통과 ({got})"))
+            else:
+                _record(course, qid, method, "fail", f"다시 계산한 식 {got!r} ≠ 정답 {key['math']} ({how})", {"computed": got})
+                done.append((qid, f"탈락 (계산 {got!r}, 정답 {key['math']}: {how})"))
+            continue
+        want = key["value"]
+        if _num_close(got, want, key.get("tolerance", 0.01)):
             _record(course, qid, method, "pass", f"다시 계산한 값 {got} ≈ 정답 {want}", {"computed": got})
             done.append((qid, f"통과 ({got})"))
         else:
