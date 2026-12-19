@@ -6,8 +6,8 @@
     xcram extract <과목 폴더>          입력 자료 → 쪽별 글과 이미지
     xcram validate <과목 폴더>         스키마·참조 검사, 시험 단서 수준, 문제집 점검
     xcram figure <과목 폴더> [id ...]  그림 생성·규칙 검사·미리보기
-    xcram build <과목 폴더> [--style workbook|csat|plain] [--all-styles] [--watch]
-    xcram build <과목 폴더> --set <이름>   다른 세트(sets/<이름>.json)를 build/<이름>/ 에 뽑기
+    xcram build <과목 폴더> [--style workbook|csat|plain] [--all-styles] [--font 글꼴|default] [--watch]   PDF는 output/ 에
+    xcram build <과목 폴더> --set <이름>   다른 세트(sets/<이름>.json) 뽑기
     xcram verify status|prepare|grade|recompute|record <과목 폴더> ...
     xcram pool <과목 폴더>             이미 낸 문제를 토픽·각도별로 보기, 다음 회차와 다음 문제 id
     xcram similar <과목 폴더> [id ...] 서로 비슷한 문제, 시험 단서와 비슷한 문제 찾기
@@ -116,7 +116,8 @@ def _font_report(course: Path | None) -> bool:
         except json.JSONDecodeError:
             pass
     if workbook.get("font"):
-        print(f'workbook.json의 font  {workbook["font"]}')
+        note = "  (fonts/ 폴더를 무시하고 묶인 기본 글꼴)" if workbook["font"] == "default" else ""
+        print(f'workbook.json의 font  {workbook["font"]}{note}')
     print("스타일별로 쓰일 글꼴 (왼쪽이 먼저, 없는 글자는 오른쪽 글꼴로)")
     for style in STYLES:
         try:
@@ -153,6 +154,8 @@ def cmd_fonts(argv: list[str]) -> int:
     ok = _font_report(course)
     print("\n다른 글꼴을 쓰려면: 글꼴 파일을 과목 폴더의 fonts/ 에 넣거나(자동으로 쓰인다),")
     print('컴퓨터에 깔린 글꼴이면 workbook.json에 "font": "위에 보이는 꼴의 글꼴 이름"을 적는다.')
+    print('이번 빌드만 바꾸려면 xcram build <과목 폴더> --font "글꼴 이름".')
+    print('기본 글꼴로 돌아가려면 --font default (계속 쓰려면 workbook.json에 "font": "default").')
     return 0 if ok else 1
 
 
@@ -173,7 +176,7 @@ def cmd_init(argv: list[str]) -> int:
         (course / sub).mkdir(parents=True, exist_ok=True)
     ignore = course / ".gitignore"
     if not ignore.exists():
-        ignore.write_text("build/\n.xcram/\nwork/extracted/\nwork/verify/\nwork/index/index.sqlite\nwork/index/manifest.json\n", encoding="utf-8")
+        ignore.write_text("build/\noutput/\n.xcram/\nwork/extracted/\nwork/verify/\nwork/index/index.sqlite\nwork/index/manifest.json\n", encoding="utf-8")
     print(f"과목 폴더  {course}")
     print("  input/lectures/   강의자료 (PDF 권장. PPTX는 글만 읽힌다)")
     print("  input/exams/      족보, 수강 후기 화면, 메모 등 시험에 대해 아는 모든 것 (없어도 된다)")

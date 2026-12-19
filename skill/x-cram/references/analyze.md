@@ -96,7 +96,7 @@ SRAM·주변장치 영역의 비트 하나를 별칭 영역의 워드 하나로 
 요약집만 먼저 뽑아 확인한다 (문제를 만들기 전에도 된다):
 
 ```bash
-xcram build <과목 폴더> --summary      # → build/<과목>_summary.pdf
+xcram build <과목 폴더> --summary      # → output/<과목>_summary.pdf
 ```
 
 Typst 문법 오류가 나면 파일 이름과 줄 번호가 출력된다. 본문 쓰는 규칙은 [authoring.md](authoring.md)의 "Typst 마크업"과 같다.

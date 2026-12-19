@@ -8,7 +8,7 @@
     xcram draw <과목 폴더> --origin past         # 기출만 (made: 만든 문제만)
 
 세트는 문제집 구성 하나다. 기본 세트는 workbook.json, 나머지는 sets/<이름>.json.
-`xcram build <과목 폴더> --set <이름>` 으로 build/<이름>/ 에 뽑는다.
+`xcram build <과목 폴더> --set <이름>` 으로 output/ 에 뽑는다 (작업 파일은 build/<이름>/).
 """
 
 from __future__ import annotations

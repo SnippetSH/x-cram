@@ -35,7 +35,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent / "skill"
 SKILLS = ("x-cram", "x-tutor")  # x-tutor는 옆에 설치된 x-cram의 도구를 쓴다. 둘을 떼어 설치하지 않는다
-SKIP = shutil.ignore_patterns(".venv", "__pycache__", "*.pyc", ".DS_Store", "build", ".xcram")
+SKIP = shutil.ignore_patterns(".venv", "__pycache__", "*.pyc", ".DS_Store", "build", "output", ".xcram")
 
 CLAUDE, AGENTS = ".claude", ".agents"
 TARGETS = {

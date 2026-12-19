@@ -385,7 +385,7 @@ def cmd_check(argv: list[str]) -> int:
     ap.add_argument("course", type=Path)
     ap.add_argument("--all", action="store_true", help=f"주의를 전부 보인다 (기본: 절마다 {MAX_SHOWN}개까지)")
     ap.add_argument("--strict", action="store_true", help="주의가 있어도 종료 코드 1")
-    ap.add_argument("--typst", action="store_true", help="조판까지 돌려 본다 (xcram build: build/에 PDF가 만들어지고 문제의 검증 표시가 정리된다)")
+    ap.add_argument("--typst", action="store_true", help="조판까지 돌려 본다 (xcram build: output/에 PDF가 만들어지고 문제의 검증 표시가 정리된다)")
     ap.add_argument("--json", action="store_true")
     opts = ap.parse_args(argv)
     course = _course(opts.course)

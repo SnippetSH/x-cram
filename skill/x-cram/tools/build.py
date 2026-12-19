@@ -4,12 +4,17 @@
     xcram build <과목 폴더>                 # 한 번 빌드 (workbook.json의 style로)
     xcram build <과목 폴더> --style csat    # 이번만 다른 스타일로
     xcram build <과목 폴더> --all-styles    # 세 스타일 모두 따로 뽑기
-    xcram build <과목 폴더> --set 2         # 다른 세트(sets/2.json)를 build/2/ 에 뽑는다
+    xcram build <과목 폴더> --set 2         # 다른 세트(sets/2.json)를 뽑는다
+    xcram build <과목 폴더> --font default  # 이번만 묶인 기본 글꼴로 (fonts/ 폴더와 workbook.json의 font를 무시)
+    xcram build <과목 폴더> --font "글꼴 이름"  # 이번만 그 글꼴로
     xcram build <과목 폴더> --summary       # 요약집만 (문제를 만들기 전에도 된다)
     xcram build <과목 폴더> --watch         # 빌드 후 문제편을 계속 지켜보며 갱신
     xcram build <과목 폴더> --force         # 캐시를 무시하고 모든 문제를 다시 검사
 
 스타일: workbook(2단 문제집) / csat(모의고사 형식) / plain(1단 나열)
+
+PDF는 모두 <과목 폴더>/output/ 에 모인다 (세트·스타일이 달라도 한 폴더).
+build/ 에는 미리보기, 번호 대응표(manifest.json), 캐시 같은 작업 파일만 남는다 (세트는 build/<이름>/).
 
 파일 이름: <과목>_<세트>_<스타일>_problems.pdf, ..._solutions.pdf, 요약집은 <과목>_summary.pdf
   과목   course_profile.json의 slug (영문 소문자·숫자·하이픈). 없으면 과목 폴더 이름이 영문이면 그것, 아니면 xcram
@@ -21,7 +26,7 @@
   1. 스키마·참조 검사, 그림 생성·검사
   2. 내용이 바뀐 문제만 단독 컴파일 → 문법 오류를 문제 id와 필드로 짚고, 미리보기 PNG를 만든다
   3. 문제편·해설편·요약집 전체 컴파일
-  4. 표시 번호 ↔ id ↔ 쪽수 대응표(build/manifest.json) 작성
+  4. 표시 번호 ↔ id ↔ 쪽수 대응표(build/manifest.json, 세트는 build/<이름>/manifest.json) 작성
   5. 검증이 남은 문제와 탈락한 문제를 알린다
 """
 
@@ -47,6 +52,8 @@ from verify import settle, verification_states  # noqa: E402
 
 MODES = {"exam": "problems", "solutions": "solutions"}
 LEGACY_PDFS = ("workbook.pdf", "solutions.pdf", "summary.pdf", "workbook-*.pdf", "solutions-*.pdf")
+OUTPUT = "output"  # 과목 폴더 안에서 PDF를 모으는 곳
+OUTPUTS_LOG = ".outputs.json"  # build/ 안: 빌드가 output/ 에 만든 파일 이름 (세트별). 이것만 지운다
 
 
 def _slugify(text: str) -> str:
@@ -119,9 +126,54 @@ def write_json(path: Path, data) -> None:
     path.write_text(json.dumps(data, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
 
 
-def compile_books(course_path: Path, workbook: dict, lang: str, style: str, templates: Path, out_dir: Path, set_name: str | None) -> str | None:
+def output_dir(course_path: Path) -> Path:
+    out = course_path / OUTPUT
+    out.mkdir(parents=True, exist_ok=True)
+    return out
+
+
+def tidy_outputs(course_path: Path, set_key: str, made: list[str], keep_prefix: str) -> None:
+    """output/ 정리. 빌드가 이 세트로 만든 적이 있는 파일 가운데 이름이 바뀐 것(과목·세트 이름이 바뀜)만 지운다.
+    사용자가 output/ 에 직접 둔 파일은 기록에 없으므로 건드리지 않는다.
+    같은 세트의 다른 스타일 PDF(--all-styles나 --style로 만든 것)는 둔다."""
+    out = output_dir(course_path)
+    log_path = course_path / "build" / OUTPUTS_LOG
+    log = load_json(log_path, {})
+    before = log.get(set_key, [])
+    for name in before:
+        if name not in made and not name.startswith(keep_prefix):
+            (out / name).unlink(missing_ok=True)
+    log[set_key] = sorted({n for n in before if n.startswith(keep_prefix) and (out / n).is_file()} | set(made))
+    write_json(log_path, log)
+
+
+def migrate_old_pdfs(course_path: Path, build_dir: Path, set_key: str) -> None:
+    """예전 빌드가 build/(세트는 build/<이름>/)에 남긴 PDF를 output/ 으로 옮긴다. 같은 이름이 이미 있으면 지운다."""
+    log_path = course_path / "build" / OUTPUTS_LOG
+    log = load_json(log_path, {})
+    moved = []
+    for p in [p for pat in LEGACY_PDFS for p in build_dir.glob(pat)]:
+        p.unlink(missing_ok=True)
+    for p in build_dir.glob("*.pdf"):
+        target = output_dir(course_path) / p.name
+        if target.exists():
+            p.unlink()
+        else:
+            p.replace(target)
+        moved.append(p.name)
+    if moved:
+        summary = [n for n in moved if n.endswith("_summary.pdf")]
+        log[set_key] = sorted(set(log.get(set_key, [])) | (set(moved) - set(summary)))
+        if summary:
+            log["summary"] = sorted(set(log.get("summary", [])) | set(summary))
+        write_json(log_path, log)
+        print(f"build/ 에 있던 PDF {len(moved)}개를 output/ 으로 옮겼다. 이제 PDF는 output/ 에만 만든다.")
+
+
+def compile_books(course_path: Path, workbook: dict, lang: str, style: str, templates: Path, out_dir: Path, set_name: str | None,
+                  font_override: str | None = None) -> str | None:
     """문제편과 해설편을 한 스타일로 컴파일한다. 실패하면 오류 메시지를 돌려준다."""
-    font = pick_font(workbook, style, course_path)
+    font = pick_font(workbook, style, course_path, font_override)
     base = common_args(course_path, font, lang, style, set_name)
     for mode, part in MODES.items():
         out = out_dir / pdf_name(course_path, set_name, style, part)
@@ -140,13 +192,13 @@ def compile_summary(course_path: Path, workbook: dict, base: list[str], template
         return False, None
     profile = load_json(course_path / "work" / "course_profile.json", {})
     title = workbook.get("title") or profile.get("course") or course_path.name
-    (course_path / "build").mkdir(exist_ok=True)
     r = typst(
         course_path, "compile", *base, "--input", "topics=" + ",".join(topic_files), "--input", f"title={title}",
-        "--diagnostic-format", "short", str(templates / "summary.typ"), str(course_path / "build" / summary_name(course_path)),
+        "--diagnostic-format", "short", str(templates / "summary.typ"), str(output_dir(course_path) / summary_name(course_path)),
     )
     if r.returncode != 0:
         return False, f"{summary_name(course_path)} 컴파일 실패 (work/summary/)\n{r.stderr.strip()}"
+    tidy_outputs(course_path, "summary", [summary_name(course_path)], summary_name(course_path))
     return True, None
 
 
@@ -155,8 +207,9 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("course", type=Path, help="과목 폴더")
     ap.add_argument("--style", choices=STYLES, help="이번 빌드에만 쓸 스타일 (없으면 workbook.json의 style)")
     ap.add_argument("--all-styles", action="store_true", help="세 스타일을 모두 뽑는다 (파일 이름의 스타일 자리만 다르다)")
-    ap.add_argument("--set", dest="set_name", metavar="이름", help="workbook.json 대신 sets/<이름>.json을 빌드한다 (결과는 build/<이름>/)")
-    ap.add_argument("--summary", action="store_true", help="요약집(build/<과목>_summary.pdf)만 만든다")
+    ap.add_argument("--font", metavar="글꼴", help='이번 빌드에만 쓸 글꼴 이름(family). "default"면 fonts/ 폴더와 workbook.json의 font를 무시하고 묶인 기본 글꼴로')
+    ap.add_argument("--set", dest="set_name", metavar="이름", help="workbook.json 대신 sets/<이름>.json을 빌드한다 (작업 파일은 build/<이름>/)")
+    ap.add_argument("--summary", action="store_true", help="요약집(output/<과목>_summary.pdf)만 만든다")
     ap.add_argument("--force", action="store_true", help="캐시를 무시하고 모든 문제를 다시 검사")
     ap.add_argument("--watch", action="store_true", help="빌드 후 문제편을 지켜보며 저장할 때마다 갱신")
     opts = ap.parse_args(argv)
@@ -185,12 +238,12 @@ def main(argv: list[str] | None = None) -> int:
         profile = load_json(course_path / "work" / "course_profile.json", {})
         lang = course.workbook.get("lang") or profile.get("output_lang", "ko")
         style = resolve_style(course.workbook, opts.style)
-        font = pick_font(course.workbook, "workbook", course_path)
+        font = pick_font(course.workbook, "workbook", course_path, opts.font)
         made, err = compile_summary(course_path, course.workbook, common_args(course_path, font, lang, style), sync_templates(course_path))
         if err:
             print(f"오류  {err}")
             return 1
-        print(f"요약집  {course_path / 'build' / summary_name(course_path)}" if made else "work/summary/ 에 .typ 파일이 없다.")
+        print(f"요약집  {output_dir(course_path) / summary_name(course_path)}" if made else "work/summary/ 에 .typ 파일이 없다.")
         return 0 if made else 1
     if not course.workbook:
         summary = evidence_summary(course)
@@ -209,8 +262,11 @@ def main(argv: list[str] | None = None) -> int:
     preview_dir = build_dir / "preview"
     preview_dir.mkdir(parents=True, exist_ok=True)
     style = resolve_style(course.workbook, opts.style)
-    font = pick_font(course.workbook, style, course_path)
+    font = pick_font(course.workbook, style, course_path, opts.font)
     lang = course.workbook.get("lang", "ko")
+    set_key = opts.set_name or "workbook"
+    migrate_old_pdfs(course_path, build_dir, set_key)
+    out_dir = output_dir(course_path)
     base = common_args(course_path, font, lang, style, opts.set_name)
     templates = sync_templates(course_path)
 
@@ -270,7 +326,7 @@ def main(argv: list[str] | None = None) -> int:
         return 1
 
     # 3. 전체 컴파일 ─────────────────────────────────────────
-    err = compile_books(course_path, course.workbook, lang, style, templates, build_dir, opts.set_name)
+    err = compile_books(course_path, course.workbook, lang, style, templates, out_dir, opts.set_name, opts.font)
     if err:
         print(f"오류  {err}")
         return 1
@@ -279,18 +335,13 @@ def main(argv: list[str] | None = None) -> int:
         for s in STYLES:
             if s == style:
                 continue
-            err = compile_books(course_path, course.workbook, lang, s, templates, build_dir, opts.set_name)
+            err = compile_books(course_path, course.workbook, lang, s, templates, out_dir, opts.set_name, opts.font)
             if err:
                 print(f"오류  {err}")
                 return 1
             outputs += [pdf_name(course_path, opts.set_name, s, part) for part in MODES.values()]
-    # 예전 이름(workbook.pdf 등)이나 과목·세트 이름이 바뀌기 전 이름으로 남은 산출물은 지운다. build/는 빌드가 관리한다.
-    # (같은 세트의 다른 스타일 PDF는 --all-styles 로 만든 것이므로 둔다)
-    prefix = f"{course_slug(course_path)}_{set_label(course_path, opts.set_name)}_"
-    old = [p for pat in LEGACY_PDFS for p in build_dir.glob(pat)]
-    old += [p for pat in ("*_problems.pdf", "*_solutions.pdf") for p in build_dir.glob(pat) if not p.name.startswith(prefix)]
-    for p in old:
-        p.unlink(missing_ok=True)
+    # 과목·세트 이름이 바뀌기 전 이름으로 빌드가 남긴 PDF는 지운다 (같은 세트의 다른 스타일 PDF는 둔다).
+    tidy_outputs(course_path, set_key, list(outputs), f"{course_slug(course_path)}_{set_label(course_path, opts.set_name)}_")
 
     # 요약집: work/summary/*.typ 이 있으면 이름순으로 이어 붙인다.
     if not opts.set_name:  # 요약집은 과목에 하나다. 기본 빌드에서만 만든다
@@ -319,7 +370,7 @@ def main(argv: list[str] | None = None) -> int:
         "style": style,
         "lang": lang,
         "font": font,
-        "files": {part: pdf_name(course_path, opts.set_name, style, part) for part in MODES.values()},
+        "files": {part: f"{OUTPUT}/{pdf_name(course_path, opts.set_name, style, part)}" for part in MODES.values()},
         "questions": [
             {
                 "number": m["number"],
@@ -347,8 +398,9 @@ def main(argv: list[str] | None = None) -> int:
     elapsed = time.perf_counter() - t0
     print(f"빌드 완료 ({elapsed:.2f}초) · 문제 {len(manifest['questions'])}개 · 스타일 {style} · 언어 {lang} · 글꼴 {font}")
     print(f"  다시 검사한 문제 {len(changed)}개" + (f": {', '.join(changed)}" if changed else ""))
-    print(f"  {build_dir}/")
-    print("    " + " · ".join(outputs + ["manifest.json", "preview/"]))
+    print(f"  PDF  {out_dir}{os.sep}")
+    print("    " + " · ".join(outputs))
+    print(f"  작업 파일  {build_dir}{os.sep}  (manifest.json · preview/)")
     if unverified:
         print(f"  검증 필요 {len(unverified)}개: {', '.join(unverified)}")
     if flagged:
@@ -363,7 +415,7 @@ def main(argv: list[str] | None = None) -> int:
         problems = pdf_name(course_path, opts.set_name, style, "problems")
         print(f"\n문제편을 지켜보는 중. 문제 JSON을 저장하면 {problems}가 갱신된다. (Ctrl+C로 종료)")
         os.chdir(course_path)
-        os.execvp("typst", ["typst", "watch", *base, "--input", "mode=exam", str(templates / "workbook.typ"), str(build_dir / problems)])
+        os.execvp("typst", ["typst", "watch", *base, "--input", "mode=exam", str(templates / "workbook.typ"), str(out_dir / problems)])
     return 0
 
 

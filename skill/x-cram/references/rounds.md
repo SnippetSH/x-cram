@@ -13,7 +13,7 @@
 옮긴 기출의 세트(`sets/past-*.json`)는 회차가 아니다. 기출만 있는 폴더의 첫 예상 문제집은 1회(`workbook.json`)다.
 
 ```bash
-xcram build <과목 폴더> --set 2      # sets/2.json → build/2/<과목>_mock2_<스타일>_problems.pdf, ..._solutions.pdf
+xcram build <과목 폴더> --set 2      # sets/2.json → output/<과목>_mock2_<스타일>_problems.pdf, ..._solutions.pdf
 ```
 
 ## 새 회차

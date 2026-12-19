@@ -36,7 +36,7 @@ PowerShell·cmd는 `<스킬 폴더>\xcram.cmd <명령> ...`. 실행 권한이 �
 | `xcram validate <과목 폴더>` | 스키마·참조 검사, 시험 단서 수준, 문제집 점검(없는 근거 쪽, 빈 해설, 배점 누락, 토픽 가중치와 어긋나는 문제 수, 기출 원문과 거의 같은 문제) |
 | `xcram check <과목 폴더> [--typst]` | 과목 폴더 전체 점검을 한 번에: 카드·색인, 대조 기록, 연결, 문제·문제집(모든 세트), 시험 범위. 오류가 있으면 종료 코드 1. `--typst`는 조판까지 돌려 본다 |
 | `xcram figure <과목 폴더> [id]` | 그림 생성·규칙 검사·미리보기 |
-| `xcram build <과목 폴더> [--style S] [--all-styles] [--summary] [--set 이름]` | 문제편·해설편·요약집 PDF |
+| `xcram build <과목 폴더> [--style S] [--all-styles] [--font 글꼴\|default] [--summary] [--set 이름]` | 문제편·해설편·요약집 PDF (`output/`에 모인다) |
 | `xcram verify status\|prepare\|grade\|recompute\|record <과목 폴더> …` | 검증 |
 | `xcram pool <과목 폴더>` | 이미 낸 문제를 토픽·각도별로 보기, 다음 회차와 다음 문제 id |
 | `xcram similar <과목 폴더> [id]` | 서로 비슷한 문제, 시험 단서와 비슷한 문제 찾기. 언어가 다른 쌍은 읽고 판단할 후보로 보여준다 |
@@ -71,7 +71,7 @@ PowerShell·cmd는 `<스킬 폴더>\xcram.cmd <명령> ...`. 실행 권한이 �
 | "기출이랑 예상 문제 섞어서" | 기출을 옮긴 뒤(past.md) `xcram draw` |
 | "12번 고쳐줘", "7번 빼줘", 순서 바꾸기 | [references/fix.md](references/fix.md) |
 | 스타일만 바꾸기 | `workbook.json`의 `style`을 고치고 `xcram build`. 문제와 검증 기록은 그대로다 |
-| 글꼴 바꾸기, "이 글꼴로 해줘" | 아래 "글꼴". 문제와 검증 기록은 그대로다 |
+| 글꼴 바꾸기, "이 글꼴로 해줘", "기본 글꼴로 돌려줘" | 아래 "글꼴". 문제와 검증 기록은 그대로다 |
 | 자료가 추가됨 | 추출부터 다시. 이미 있는 산출물은 고쳐 쓴다. 토픽 지도를 다시 만들 때 이미 있는 문제(기출 포함)가 쓰는 토픽 id는 바꾸지 않는다 |
 | 개념 설명, 기출 풀이 질문, 내 풀이 첨삭 ("이거 어떻게 풀어?") | 문제집을 만드는 일이 아니다. x-tutor 스킬로 답한다 (같은 과목 폴더를 쓴다) |
 | 기출을 정리해 둔 폴더에 강의자료를 더함 ("예상 문제 만들어줘" 포함) | 자료가 추가된 경우와 같이 하고, 기출 해설에 강의 근거를 채운다 ([references/past.md](references/past.md) 7절). 예상 문제를 원하면 이어서 "처음부터 만들기" |
@@ -118,6 +118,8 @@ PowerShell·cmd는 `<스킬 폴더>\xcram.cmd <명령> ...`. 실행 권한이 �
 | 글꼴 **파일** (`.ttf` / `.otf` / `.ttc`) | 과목 폴더의 `fonts/`에 넣는다. 그것만으로 그 과목의 모든 스타일이 그 글꼴로 조판된다 |
 | 컴퓨터에 깔린 글꼴의 **이름** ("맑은 고딕으로") | `workbook.json`에 `"font": "Malgun Gothic"`처럼 글꼴 이름(family)을 적는다 |
 | 스타일마다 다르게, 또는 여러 글꼴 중 하나만 | `workbook.json`의 `font`에 쓸 글꼴 이름을 적는다. `font`가 `fonts/` 폴더보다 먼저다 |
+| 기본 글꼴로 돌아가기 (`fonts/`에 글꼴이 있어도) | `workbook.json`에 `"font": "default"`. 글꼴 파일은 지우지 않는다 |
+| 이번 한 번만 다른 글꼴로 뽑아 보기 | `xcram build <과목 폴더> --font "글꼴 이름"` 또는 `--font default`. `workbook.json`은 그대로다. 같은 이름의 PDF를 덮어쓰니 견줘 볼 PDF는 미리 옮겨 둔다 |
 
 그다음 반드시 확인한다:
 
@@ -131,6 +133,7 @@ xcram build <과목 폴더>     # 빌드 완료 줄에 쓰인 글꼴이 찍힌�
 - 굵은 굵기 파일이 없는 글꼴은 제목·문제 번호의 굵은 글씨가 보통 굵기로 찍힌다. "굵은 굵기 없음"이 나오면 사용자에게 Bold 파일도 달라고 하거나 그대로 갈지 묻는다.
 - 사용자가 준 글꼴 파일은 과목 폴더에만 둔다. 스킬 폴더의 `fonts/`에 넣지 않는다 (재배포해도 되는 글꼴인지 알 수 없다).
 - 글꼴을 바꾼 뒤에는 `build/preview/`의 미리보기 하나를 열어 실제로 바뀌었는지 본다.
+- 글꼴을 견주려고 세트를 따로 만들지 않는다. `--font`로 뽑는다.
 
 ## 만드는 순서
 
@@ -143,7 +146,7 @@ xcram build <과목 폴더>     # 빌드 완료 줄에 쓰인 글꼴이 찍힌�
 | 3. 문제 만들기 | [references/generate.md](references/generate.md), [references/authoring.md](references/authoring.md) | `work/blueprint.json`, `questions/q-*.json`, `workbook.json` |
 | 3-1. 그림 | [references/figure.md](references/figure.md) | `assets/` |
 | 4. 검증 | [references/verify.md](references/verify.md) | `work/verify_ledger.json`, 문제의 `status` |
-| 5. 빌드 | `xcram build <과목 폴더>` | `build/<과목>_mock1_<스타일>_problems.pdf`, `..._solutions.pdf`, `<과목>_summary.pdf` (아래 "파일 이름") |
+| 5. 빌드 | `xcram build <과목 폴더>` | `output/<과목>_mock1_<스타일>_problems.pdf`, `..._solutions.pdf`, `<과목>_summary.pdf` (아래 "파일 이름") |
 
 끊지 말고 끝까지 간다. 사용자에게 꼭 물어야 하는 것은 과목 폴더(모를 때)와 스타일(말하지 않았을 때)뿐이다.
 
@@ -159,22 +162,23 @@ xcram build <과목 폴더>     # 빌드 완료 줄에 쓰인 글꼴이 찍힌�
 ├── assets/q-0001/         그 문제의 그림과 확인 스크립트
 ├── workbook.json          제목, 스타일, 언어, 문제 순서 (1회)
 ├── sets/2.json            다른 세트: 다음 회차, 풀에서 뽑은 조합
-├── build/                 PDF, 미리보기, 번호 대응표 (직접 고치지 않는다)
+├── output/                완성된 PDF가 모두 여기 모인다 (세트·스타일이 달라도 한 폴더)
+├── build/                 미리보기, 번호 대응표, 캐시 (직접 고치지 않는다)
 └── .xcram/                템플릿 사본 (빌드가 관리한다. 고치지 않는다)
 ```
 
 ## 파일 이름
 
-`build/`의 PDF는 `<과목>_<세트>_<스타일>_problems.pdf` / `..._solutions.pdf`, 요약집은 `<과목>_summary.pdf`다.
+`output/`의 PDF는 `<과목>_<세트>_<스타일>_problems.pdf` / `..._solutions.pdf`, 요약집은 `<과목>_summary.pdf`다.
 
 - `<과목>`: `work/course_profile.json`의 `slug`. 자료를 읽어 들일 때 과목의 영어 이름을 소문자·숫자·하이픈으로 정해 적는다 (`microprocessor`, `circuit-theory`).
   없으면 과목 폴더 이름이 영문이면 그것, 아니면 `xcram`.
 - `<세트>`: `workbook.json`은 `mock1`, `sets/2.json`처럼 이름이 숫자인 세트는 `mock2`… (예상 문제 회차), 나머지는 세트 이름 그대로
-  (`past-2022-2-mid`, `past-all`, `draw1`, `week5-8`). 같은 세트의 산출물은 `build/<세트>/`에 모인다 (기본 세트는 `build/`).
+  (`past-2022-2-mid`, `past-all`, `draw1`, `week5-8`). PDF는 세트와 상관없이 모두 `output/` 바로 아래에 있고, 세트의 미리보기와 번호 대응표는 `build/<세트>/`에 있다 (기본 세트는 `build/`).
 
 ## 규칙
 
-- **`build/`와 `.xcram/`은 고치지 않는다.** 문제집을 바꾸려면 `questions/`, `assets/`, `workbook.json`을 고치고 다시 빌드한다.
+- **`build/`, `output/`, `.xcram/`은 고치지 않는다.** 문제집을 바꾸려면 `questions/`, `assets/`, `workbook.json`을 고치고 다시 빌드한다.
 - **문제 번호는 JSON에 없다.** 순서는 `workbook.json`(또는 `sets/<이름>.json`)이 정한다. 사용자가 "12번"이라고 하면 `build/manifest.json`(세트는 `build/<이름>/manifest.json`)에서 id를 찾는다.
 - **문제는 지우지 않는다.** 다시 만들 때도 기존 문제 파일을 덮어쓰지 않고 새 id로 더한다.
 - **문제의 `status`는 검증 도구가 붙인다.** 손으로 `verified`로 바꾸지 않는다.
@@ -186,7 +190,7 @@ xcram build <과목 폴더>     # 빌드 완료 줄에 쓰인 글꼴이 찍힌�
 
 ## 마지막 보고에 넣을 것
 
-- 만든 파일의 위치 (`build/<과목>_mock1_csat_problems.pdf` 등. 빌드 출력에 이름이 찍힌다)
+- 만든 PDF의 위치: `output/` 폴더의 **절대 경로**와 파일 이름 (빌드 출력의 `PDF` 줄에 찍힌다)
 - 과목을 어떻게 파악했는지: 성격, 시험 단서 수준(`papers` / `recalled` / `hints` / `none`), 범위
 - 가중치가 높은 토픽 몇 개와 그 근거
 - 검증에서 탈락해 고쳤거나 뺀 문제

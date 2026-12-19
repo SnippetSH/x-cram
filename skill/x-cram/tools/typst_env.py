@@ -139,27 +139,35 @@ def default_font(style: str = "workbook") -> str:
     return name
 
 
-def pick_font(workbook: dict, style: str = "workbook", course: Path | None = None) -> str:
+DEFAULT_FONT = "default"  # font 자리에 이 말을 적으면 fonts/ 폴더와 workbook.json의 font를 무시하고 묶인 글꼴로 찍는다
+
+
+def pick_font(workbook: dict, style: str = "workbook", course: Path | None = None, override: str | None = None) -> str:
     """문서에 쓸 글꼴 목록을 쉼표로 이어 돌려준다 (앞의 것에 없는 글자는 뒤의 것으로 찍힌다).
 
     고르는 순서:
+      0. 빌드의 --font (override). 이번 빌드에만 쓴다
       1. workbook.json의 "font" (이름 하나 또는 배열). 없는 이름이면 멈춘다.
       2. 과목 폴더의 fonts/ 에 사용자가 넣은 글꼴
       3. 스킬에 묶인 글꼴 (스타일의 계열에 맞는 것: csat는 명조, 나머지는 고딕)
       4. 시스템 글꼴
+    0, 1이 "default"이면 2를 건너뛰고 3, 4로 고른다 (사용자 글꼴에서 기본 글꼴로 돌아가기).
     1, 2로 골랐을 때는 그 글꼴에 한글이 없을 경우를 대비해 3, 4의 글꼴을 뒤에 붙인다.
     """
     kind = STYLE_FONT_KIND.get(style, "sans")
     chosen: list[str] = []
-    wanted = workbook.get("font")
-    if wanted:
+    wanted = override or workbook.get("font")
+    where = "--font" if override else "workbook.json의 font"
+    if wanted == DEFAULT_FONT:
+        pass
+    elif wanted:
         chosen = [wanted] if isinstance(wanted, str) else list(wanted)
         available = set(_families(*font_args(course)))
         missing = [f for f in chosen if f not in available]
         if missing:
             local = sorted({f for d in font_dirs(course) for f in families_in(d)})
             sys.exit(
-                f"오류  workbook.json의 font에 적힌 글꼴이 없다: {', '.join(missing)}\n"
+                f"오류  {where}에 적힌 글꼴이 없다: {', '.join(missing)}\n"
                 f"      fonts/ 폴더에 있는 글꼴: {', '.join(local) or '없음'}\n"
                 "      이름은 파일 이름이 아니라 글꼴 이름(family)이다. `xcram fonts <과목 폴더>`로 확인한다."
             )
