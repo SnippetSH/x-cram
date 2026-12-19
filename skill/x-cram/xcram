@@ -6,4 +6,6 @@ if ! command -v uv >/dev/null 2>&1; then
   echo "오류  uv가 없다: https://docs.astral.sh/uv/getting-started/installation/" >&2
   exit 127
 fi
+# 파이썬이 파일·자식 프로세스에 쓰는 기본 인코딩을 UTF-8로 (한국어 Windows의 cp949 대신)
+export PYTHONUTF8=1
 exec uv run --project "$here" "$here/tools/xcram.py" "$@"

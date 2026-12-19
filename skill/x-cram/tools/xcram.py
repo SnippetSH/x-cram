@@ -55,6 +55,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import platform
 import re
 import shutil
@@ -190,13 +191,27 @@ def cmd_init(argv: list[str]) -> int:
 
 
 def _setup_output() -> None:
-    """화면의 인코딩에 없는 글자(cp949의 – 등)를 찍다가 멈추지 않게 한다. 한글이 없는 인코딩이면 UTF-8로 바꾼다."""
+    """출력 인코딩을 정한다.
+
+    - 파이프·파일로 나갈 때(에이전트가 실행할 때)는 늘 UTF-8. 한국어 Windows에서 파이썬은 파이프에 cp949로 쓰는데,
+      받는 쪽은 대개 UTF-8로 읽어 "1회"가 "1ȸ"처럼 깨진다.
+    - 콘솔에 바로 찍을 때는 콘솔의 인코딩을 따르되, 없는 글자(cp949의 – 등)에서 멈추지 않게 하고 한글이 없으면 UTF-8로 바꾼다.
+    - XCRAM_OUTPUT_ENCODING을 주면 그것을 쓴다 (예: cp949).
+    """
+    forced = os.environ.get("XCRAM_OUTPUT_ENCODING")
     for stream in (sys.stdout, sys.stderr):
         try:
-            "가".encode(stream.encoding)
-            stream.reconfigure(errors="replace")
-        except UnicodeEncodeError:
+            if forced:
+                stream.reconfigure(encoding=forced, errors="replace")
+            elif not stream.isatty():
+                stream.reconfigure(encoding="utf-8", errors="replace")
+            else:
+                "가".encode(stream.encoding)
+                stream.reconfigure(errors="replace")
+        except (UnicodeEncodeError, LookupError):
             stream.reconfigure(encoding="utf-8", errors="replace")
+        except (AttributeError, ValueError):
+            pass  # reconfigure가 없는 스트림
 
 
 def main() -> int:

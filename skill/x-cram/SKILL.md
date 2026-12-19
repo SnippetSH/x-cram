@@ -26,6 +26,9 @@ PowerShell·cmd는 `<스킬 폴더>\xcram.cmd <명령> ...`. 실행 권한이 �
 `uv run --project "<스킬 폴더>" "<스킬 폴더>/tools/xcram.py" <명령> ...`처럼 이 `SKILL.md`가 있는 폴더의 절대 경로로 바꿔 쓴다.
 그 변수는 셸 환경변수가 아니므로 bash나 PowerShell에서 그대로 실행하면 실패한다.
 - **Windows PowerShell**: `&&` 체이닝이나 `${...}` 문법 대신 세미콜론(`;`)과 절대 경로를 사용한다.
+- **Windows 한글 출력**: 도구는 출력이 파이프로 나가면 UTF-8로 쓴다. PowerShell이 그것을 cp949로 읽어 한글이 깨지면 그 세션에서
+  `[Console]::OutputEncoding = [Text.UTF8Encoding]::new()`를 한 번 실행한다. 받는 쪽이 cp949여야 하면 `XCRAM_OUTPUT_ENCODING=cp949`를 준다.
+  환경변수를 손으로 바꿔 가며 다시 실행하지 않는다.
 - **샌드박스 환경**: 첫 `uv run`에서 패키지 다운로드 때문에 네트워크가 막히면, `xcram doctor`나 `uv sync --project "<스킬 폴더>"`를 샌드박스 밖에서 한 번 실행해 의존성을 준비한다.
 
 | 명령 | 하는 일 |
