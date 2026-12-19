@@ -565,6 +565,15 @@ def find_duplicates(course: Path) -> list[dict]:
     return found
 
 
+DUPES_CACHE = "dupes.json"  # work/extracted/ 안: 마지막으로 찾은 겹치는 쪽 (validate가 합본의 겹친 쪽을 빼고 문항 등록을 셀 때 쓴다)
+
+
+def save_duplicates(course: Path, found: list[dict]) -> None:
+    path = course / "work" / "extracted" / DUPES_CACHE
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(found, ensure_ascii=False, indent=1) + "\n", encoding="utf-8")
+
+
 def describe_duplicates(found: list[dict]) -> list[str]:
     lines = []
     for d in found:
@@ -613,6 +622,7 @@ def cmd_dupes(argv: list[str]) -> int:
     ap.add_argument("--json", action="store_true")
     opts = ap.parse_args(argv)
     found = find_duplicates(opts.course.resolve())
+    save_duplicates(opts.course.resolve(), found)
     if opts.json:
         print(json.dumps(found, ensure_ascii=False, indent=2))
         return 0
@@ -780,6 +790,7 @@ def main() -> int:
         print("  고치기: xcram extract <과목 폴더> --rotate <파일>:<쪽>=<각도>  (각도는 PDF 원래 모습에서 시계 방향 0·90·180·270, 쪽은 1-4나 2,5도 된다)\n"
               "  맞게 서 있으면 =0으로 확정한다. 정한 방향은 work/extracted/rotations.json에 남는다.")
     dupes = find_duplicates(course)
+    save_duplicates(course, dupes)
     if dupes:
         print("\n파일끼리 겹치는 쪽:")
         for line in describe_duplicates(dupes):

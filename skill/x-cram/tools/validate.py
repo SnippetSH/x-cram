@@ -203,6 +203,7 @@ def load_course(course_path: Path, set_name: str | None = None) -> Course:
     _check_workbook(course)
     _load_evidence(course)
     _check_past(course)
+    _check_coverage(course)
     _check_made_basis(course)
     _check_topics(course)
     _lint(course)
@@ -323,7 +324,7 @@ def evidence_level(evidence: dict | None) -> str:
     if not evidence:
         return "none"
     fidelities = {item["fidelity"] for item in evidence["items"]}
-    if "full" in fidelities:
+    if fidelities & {"full", "outline"}:
         return "papers"
     if "recalled" in fidelities:
         return "recalled"
@@ -363,12 +364,16 @@ def _load_evidence(course: Course) -> None:
         if bit:
             course.warnings.append(f"exam_evidence.json: {x['id']}: 옮긴 글에 깨진 흔적이 있다: …{bit}… (쪽 이미지를 보고 원문대로 고친다)")
 
-    # 문제가 가리키는 단서가 실제로 있는지
+    # 문제가 가리키는 단서가 실제로 있는지. 요지만 등록한(outline) 문항을 바탕으로 쓰면 원문을 전사해야 한다
     evidence_ids = {x["id"] for x in ev["items"] + ev["hints"]}
+    outline = {x["id"] for x in ev["items"] if x["fidelity"] == "outline"}
     for qid, q in sorted(course.questions.items()):
         for ref in q["origin"].get("modeled_on", []):
             if ref not in evidence_ids:
                 course.errors.append(f"{qid}: origin.modeled_on의 '{ref}'가 exam_evidence.json에 없다")
+            elif ref in outline and not is_past(q):
+                course.errors.append(f"{qid}: 바탕 문항 '{ref}'는 요지만 등록돼 있다. 쪽 이미지를 보고 원문을 전사해 fidelity를 full로 바꾼다 "
+                                     "(원문을 보고 만들어야 조건·수치를 제대로 바꾸고 베끼지 않았는지 견줄 수 있다)")
 
 
 def _check_past(course: Course) -> None:
@@ -387,6 +392,9 @@ def _check_past(course: Course) -> None:
         item = items.get(ref)
         if item is None:
             continue  # 없는 단서는 _load_evidence가 이미 알렸다
+        if item["fidelity"] == "outline":
+            course.errors.append(f"{qid}: '{ref}'는 요지만 등록한 문항이다. 쪽 이미지를 보고 원문을 전사해 fidelity를 full로 바꾼다")
+            continue
         if item["fidelity"] != "full":
             course.errors.append(f"{qid}: 기출(past)은 시험지 원문 문항만 옮긴다. '{ref}'는 기억으로 옮긴 단서다 (reconstructed로 만든다)")
             continue
@@ -417,6 +425,89 @@ def _check_past(course: Course) -> None:
             course.warnings.append(
                 f"{qid}: 발문·보기가 시험지 원문({ref})과 조금 다르다 (유사도 {ratio:.2f}). 표기 차이가 아니면 원문대로 되돌린다"
             )
+
+
+COVERAGE_LEVELS = ("quick", "standard", "full")
+
+
+def coverage_level(course_path: Path) -> str:
+    """기출 처리 수준 (course_profile.json의 exam_coverage). 없으면 standard."""
+    try:
+        level = json.loads((course_path / "work" / "course_profile.json").read_text(encoding="utf-8")).get("exam_coverage")
+    except (OSError, json.JSONDecodeError, AttributeError):
+        level = None
+    return level if level in COVERAGE_LEVELS else "standard"
+
+
+def _top_number(number) -> str | None:
+    m = re.match(r"\s*(\d+)", str(number or ""))
+    return m.group(1) if m else None
+
+
+def _check_coverage(course: Course) -> None:
+    """기출 처리 수준에 맞게 시험지 문항이 등록됐는가 (references/ingest.md 2절).
+    standard·full: 시험지마다 모든 문항이 등록돼야 한다. 글이 뽑히는 시험지는 skeleton이 찾은 번호와 견준다.
+    full: 모든 문항이 원문(full)이어야 한다. quick: 대표 문항만 고르므로 보지 않는다."""
+    ev = course.evidence
+    if not ev:
+        return
+    level = coverage_level(course.path)
+    if level == "quick":
+        return
+    if level == "full":
+        thin = [x["id"] for x in ev["items"] if x["fidelity"] == "outline"]
+        if thin:
+            course.warnings.append(f"기출 처리 수준이 full인데 요지만 등록한 문항 {len(thin)}개: {', '.join(thin[:8])}"
+                                   + (" …" if len(thin) > 8 else "") + " (원문을 전사한다)")
+    # 합본처럼 다른 파일과 겹치는 쪽은, 그 쪽의 문항을 더 많이 등록한 쪽(대개 낱개 파일)에서만 센다
+    by_file: dict[str, list[dict]] = {}
+    for x in ev["items"]:
+        f = next((s.get("file") for s in ev["sources"] if s["id"] == x["source"]), None)
+        if f:
+            by_file.setdefault(f, []).append(x)
+    skip: dict[str, set[int]] = {}
+    try:
+        dupes = json.loads((course.path / "work" / "extracted" / "dupes.json").read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError):
+        dupes = []
+    for d in dupes if isinstance(dupes, list) else []:
+        on_a = sum(1 for x in by_file.get(d["a"], []) if x.get("page") in d["a_pages"])
+        on_b = sum(1 for x in by_file.get(d["b"], []) if x.get("page") in d["b_pages"])
+        loser, pages = (d["b"], d["b_pages"]) if (on_a, -d["a_total"]) >= (on_b, -d["b_total"]) else (d["a"], d["a_pages"])
+        skip.setdefault(loser, set()).update(pages)
+    for src in ev["sources"]:
+        if src.get("kind") != "exam_paper" or "file" not in src:
+            continue
+        mine = [x for x in ev["items"] if x["source"] == src["id"]]
+        if not mine and skip.get(src["file"]):
+            continue  # 겹치는 쪽뿐인 합본: 낱개 파일에서 센다
+        if not mine:
+            course.warnings.append(f"시험지 {src['file']}({src['id']})의 문항이 하나도 등록되지 않았다 "
+                                   f"(기출 처리 수준 {level}: 모든 문항을 적어도 요지로 등록한다)")
+            continue
+        folder = course.path / "work" / "extracted" / "exams" / Path(src["file"]).stem
+        try:
+            index = json.loads((folder / "index.json").read_text(encoding="utf-8"))
+            raw = (folder / "all.txt").read_text(encoding="utf-8")
+        except (OSError, json.JSONDecodeError):
+            continue
+        junk = {p["page"] for p in index.get("pages", []) if p.get("unreadable") or (p.get("scanned") and p.get("low_text"))}
+        junk |= skip.get(src["file"], set())
+        texts = {}
+        for chunk in raw.split("=== p.")[1:]:
+            head, _, body = chunk.partition(" ===")
+            if head.isdigit() and int(head) not in junk:
+                texts[int(head)] = body
+        if not texts:
+            continue  # 스캔본: 번호를 글로 셀 수 없다
+        from insight import skeleton
+
+        found = {_top_number(r["number"]) for r in skeleton(texts)} - {None}
+        have = {_top_number(x.get("number")) for x in mine} - {None}
+        missing = sorted(found - have, key=int)
+        if missing and len(found) >= 2:
+            course.warnings.append(f"시험지 {src['file']}에서 등록하지 않은 문항 번호: {', '.join(missing)} "
+                                   f"(skeleton이 찾은 번호 {len(found)}개 가운데. 기출 처리 수준 {level})")
 
 
 def has_lectures(course_path: Path) -> bool:

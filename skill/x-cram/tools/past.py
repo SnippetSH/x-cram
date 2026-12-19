@@ -249,6 +249,10 @@ def _topic_of(course_path: Path) -> dict[str, str]:
     return out
 
 
+def _number_wanted_any(item: dict, specs: list[str] | None) -> bool:
+    return not specs or ("number" in item and _number_wanted(str(item["number"]), specs))
+
+
 def _number_wanted(number: str, specs: list[str]) -> bool:
     """시험지 번호가 --numbers 에 드는가. 그대로 같거나, 범위(1~5, 1-5) 안의 수로 시작하면 든다."""
     for spec in specs:
@@ -294,10 +298,12 @@ def cmd_import(argv: list[str]) -> int:
     report: list[tuple[str, str, list[str]]] = []
     made_sets: list[tuple[str, str, int]] = []
     skipped_recalled = 0
+    skipped_outline: list[str] = []
 
     for sid in wanted:
         items = [x for x in ev["items"] if x["source"] == sid]
-        skipped_recalled += sum(1 for x in items if x["fidelity"] != "full")
+        skipped_recalled += sum(1 for x in items if x["fidelity"] == "recalled")
+        skipped_outline += [x["id"] for x in items if x["fidelity"] == "outline" and _number_wanted_any(x, opts.numbers)]
         items = [x for x in items if x["fidelity"] == "full"]
         # 번호가 없는 문항은 시험지 안의 순서를 번호로 쓴다
         seq_of = {x["id"]: str(i) for i, x in enumerate(items, 1)}
@@ -398,6 +404,9 @@ def cmd_import(argv: list[str]) -> int:
         print(f"세트 sets/{name}.json ← {sid}" + (" (다시 묶음)" if n < 0 else f" (새 문제 {n}개)" if n else " (그대로)"))
     if skipped_recalled:
         print(f"기억으로 옮긴 단서 {skipped_recalled}개는 옮기지 않았다 (references/generate.md의 reconstructed).")
+    if skipped_outline:
+        print(f"요지만 등록한 문항 {len(skipped_outline)}개는 옮기지 않았다: {', '.join(skipped_outline[:10])}" + (" …" if len(skipped_outline) > 10 else ""))
+        print("  기출로 옮기려면 쪽 이미지를 보고 원문을 exam_evidence.json의 text(와 choices)에 전사하고 fidelity를 full로 바꾼 뒤 다시 돌린다.")
     if report:
         print(f"\n다음: 각 문제의 {PLACEHOLDER} 칸을 채운다 (references/past.md 3절). 남은 칸은 xcram past status 로 본다.")
     return 0

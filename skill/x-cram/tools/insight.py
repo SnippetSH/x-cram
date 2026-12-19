@@ -127,7 +127,7 @@ def gather_stats(c, scope) -> dict:
                 pts, ap = _points(item, parts)
                 points += pts
                 approx = approx or ap
-                years[_exam_head(source) + ("" if item["fidelity"] == "full" else " 후기")] += 1
+                years[_exam_head(source) + ("" if item["fidelity"] != "recalled" else " 후기")] += 1
                 asked.append({"id": ref, "parts": parts, "exam": _exam_head(source), "fidelity": item["fidelity"], "points": round(pts, 2)})
                 linked.add(ref)
             mentions = [ref for ref in refs if ref in hints]
@@ -141,7 +141,7 @@ def gather_stats(c, scope) -> dict:
                         key=lambda r: (-r["n_items"], -r["points"], -len(r["hints"]), -r["weak_seen"], natural_key(r["file"]), r["pdf_pages"]))
     gaps = [r for r in rows if not (r["n_items"] or r["hints"])]
     papers = [s for s in ev["sources"] if s["kind"] == "exam_paper"]
-    unlinked = [x["id"] for x in ev["items"] if x["fidelity"] == "full" and x["id"] not in hidden
+    unlinked = [x["id"] for x in ev["items"] if x["fidelity"] != "recalled" and x["id"] not in hidden
                 and not any(split_ref(r)[0] == x["id"] for cf in c.cardfiles if cf.source.kind == "lecture"
                             for card in cf.cards for r in card.get("evidence", []))]
     shown_items = [x["id"] for x in ev["items"] if x["id"] not in hidden]

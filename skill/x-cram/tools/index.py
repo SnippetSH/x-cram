@@ -613,7 +613,8 @@ def collect(course: Path) -> Collected:
             conf = f", 확신 {ans['confidence']:.2f}" if "confidence" in ans else ""
             answer = f"{ans['text']}  ({how}{conf})"
         meta = [item.get("type"), f"{item['points']:g}점" if "points" in item else None,
-                "시험지 원문" if item["fidelity"] == "full" else "기억으로 옮긴 요약 (빠진 조건이 있을 수 있다)"]
+                {"full": "시험지 원문", "outline": "시험지 문항의 요지 (원문은 쪽 이미지를 본다)"}.get(
+                    item["fidelity"], "기억으로 옮긴 요약 (빠진 조건이 있을 수 있다)")]
         title = _item_title(source, item, c.lang)
         c.docs.append(Doc(
             id=item["id"], kind="exam", file=Path(source["file"]).name if source.get("file") else source["id"],
