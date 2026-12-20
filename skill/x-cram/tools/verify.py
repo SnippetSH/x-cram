@@ -115,6 +115,29 @@ SCOPED = {
 }
 
 
+# 가리고 푸는 쪽이 보는 것. 이것이 그대로면 받아 둔 답은 그대로 쓸 수 있다
+# (정답·채점 기준·해설만 고쳤으면 다시 풀지 않고 grade로 다시 채점한다)
+SOLVE_FIELDS = ("type", "stem", "choices", "figures")
+
+
+def solve_hash(course: Course, q: dict) -> str:
+    return content_hash(course.path, {k: q[k] for k in SOLVE_FIELDS if k in q})
+
+
+def has_current_answer(course: Course, q: dict, h: str | None = None) -> bool:
+    """지금 문제에 대해 가리고 푼 답이 있는가. 푸는 쪽이 보는 부분(발문·보기·그림)이 그대로면 정답을 고쳤어도 있는 것으로 친다."""
+    answers = course.path / "work" / "verify" / "answers" / f"{q['id']}.json"
+    if not answers.is_file():
+        return False
+    packet = _load(course.path / "work" / "verify" / "blind" / f"{q['id']}.json", {})
+    if packet.get("solve_hash"):
+        return packet["solve_hash"] == solve_hash(course, q)
+    # solve_hash가 없던 때의 묶음: 내용 전체가 같거나, 발문·보기가 같으면 쓴다
+    if _same_content(course, q, packet.get("hash"), h or content_hash(course.path, q)):
+        return True
+    return packet.get("stem") == q["stem"] and packet.get("choices") == q.get("choices") and not q.get("figures")
+
+
 def scope_hash(course: Course, q: dict, method: str) -> str | None:
     fields = SCOPED.get(method)
     if not fields:
@@ -230,6 +253,8 @@ def cmd_status(course: Course, opts) -> int:
         line = f"{qid}  {course.questions[qid]['type']:<5}  {mark[st['verdict']]}"
         if st["missing"]:
             line += f"  남은 검증: {', '.join(st['missing'])}"
+            if "blind_solve" in st["missing"] and has_current_answer(course, course.questions[qid], st["hash"]):
+                line += " (푼 답 있음: grade만)"
         for m in st["failed"]:
             line += f"\n        {m} 탈락: {st['results'][m].get('note', '')}"
         print(line)
@@ -277,9 +302,8 @@ def cmd_prepare(course: Course, opts) -> int:
     answers_dir.mkdir(parents=True, exist_ok=True)
 
     def answered(qid: str) -> bool:
-        """지금 내용에 대해 이미 푼 답이 있는가 (채점이나 판정만 남은 문제)."""
-        packet = _load(blind_dir / f"{qid}.json", {})
-        return (answers_dir / f"{qid}.json").is_file() and _same_content(course, course.questions[qid], packet.get("hash"), states[qid]["hash"])
+        """지금 문제에 대해 이미 푼 답이 있는가 (채점이나 판정만 남은 문제)."""
+        return has_current_answer(course, course.questions[qid], states[qid]["hash"])
 
     if opts.ids:  # id를 지정하면 무조건 다시 낸다
         ids, waiting = _targets(course, opts.ids), []
@@ -288,7 +312,7 @@ def cmd_prepare(course: Course, opts) -> int:
         waiting = [q for q in pending if answered(q)]
         ids = [q for q in pending if q not in waiting]
     if waiting:
-        print(f"이미 푼 답이 있어 그대로 둔 문제 {len(waiting)}개: {', '.join(waiting)}  (xcram verify grade 로 채점한다)")
+        print(f"이미 푼 답이 있어 그대로 둔 문제 {len(waiting)}개: {', '.join(waiting)}  (발문·보기·그림이 그대로다. xcram verify grade 로 다시 채점한다)")
     if not ids:
         print("새로 가리고 풀 문제가 없다.")
         return 0
@@ -304,6 +328,7 @@ def cmd_prepare(course: Course, opts) -> int:
         packet = {
             "id": qid,
             "hash": states[qid]["hash"],
+            "solve_hash": solve_hash(course, q),
             "type": q["type"],
             "points": q.get("points"),
             "stem": q["stem"],
