@@ -29,6 +29,7 @@ from jsonschema import Draft202012Validator
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from textkit import grams, jaccard, norm  # noqa: E402
+from tone import tone_key  # noqa: E402
 
 SKILL = Path(__file__).resolve().parent.parent
 SCHEMA_DIR = SKILL / "schema"
@@ -129,11 +130,17 @@ def hashed_paths(q: dict) -> list[str]:
     return paths
 
 
-def content_hash(course_path: Path, q: dict, legacy: bool = False) -> str:
+def content_hash(course_path: Path, q: dict, legacy: bool = False, raw: bool = False) -> str:
     """문제 내용의 해시. 본문과 그 문제가 쓰는 그림(또는 그림 소스)·스크립트 파일을 포함한다.
-    legacy: difficulty를 해시에 넣던 예전 방식 (그때 남긴 검증 기록을 알아보려고)."""
+    발문·보기는 문장 끝 어미를 걷어내고 본다 (tone.tone_key): 끝말만 고쳐 말투를 맞추면 검증 기록이 남는다.
+    raw: 어미를 그대로 보던 방식, legacy: 거기에 difficulty까지 넣던 방식 (그때 남긴 검증 기록을 알아보려고)."""
     skip = LEGACY_STATE_FIELDS if legacy else STATE_FIELDS
     body = {k: v for k, v in q.items() if k not in skip}
+    if not (raw or legacy):
+        if isinstance(body.get("stem"), str):
+            body["stem"] = tone_key(body["stem"])
+        if isinstance(body.get("choices"), list):
+            body["choices"] = [tone_key(c) if isinstance(c, str) else c for c in body["choices"]]
     h = hashlib.sha256(json.dumps(body, ensure_ascii=False, sort_keys=True).encode("utf-8"))
     for rel in sorted(hashed_paths(q)):
         p = course_path / rel

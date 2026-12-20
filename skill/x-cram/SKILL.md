@@ -155,7 +155,7 @@ xcram build <과목 폴더>     # 빌드 완료 줄에 쓰인 글꼴이 찍힌�
 | 3. 문제 만들기 | [references/generate.md](references/generate.md), [references/authoring.md](references/authoring.md) | `work/blueprint.json`, `questions/q-*.json`, `workbook.json` |
 | 3-1. 그림 | [references/figure.md](references/figure.md) | `assets/` |
 | 4. 검증 | [references/verify.md](references/verify.md) | `work/verify_ledger.json`, 문제의 `status` |
-| 5. 빌드 | `xcram build <과목 폴더>` | `output/<과목>_mock1_<스타일>_problems.pdf`, `..._solutions.pdf`, `<과목>_summary.pdf` (아래 "파일 이름") |
+| 5. 빌드 | `xcram build <과목 폴더>`. "말투" 줄이 나오면 끝말만 고쳐 다시 빌드한다 ([references/authoring.md](references/authoring.md)의 "쓰고 나서") | `output/<과목>_mock1_<스타일>_problems.pdf`, `..._solutions.pdf`, `<과목>_summary.pdf` (아래 "파일 이름") |
 
 끊지 말고 끝까지 간다. 사용자에게 꼭 물어야 하는 것은 과목 폴더(모를 때)와 스타일(말하지 않았을 때)뿐이다.
 

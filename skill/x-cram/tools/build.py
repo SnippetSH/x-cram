@@ -27,7 +27,7 @@ build/ 에는 미리보기, 번호 대응표(manifest.json), 캐시 같은 작�
   2. 내용이 바뀐 문제만 단독 컴파일 → 문법 오류를 문제 id와 필드로 짚고, 미리보기 PNG를 만든다
   3. 문제편·해설편·요약집 전체 컴파일
   4. 표시 번호 ↔ id ↔ 쪽수 대응표(build/manifest.json, 세트는 build/<이름>/manifest.json) 작성
-  5. 검증이 남은 문제와 탈락한 문제를 알린다
+  5. 검증이 남은 문제와 탈락한 문제를 알린다. 검증이 모두 끝났으면 발문의 말투가 섞인 문제를 알린다 (tone.py)
 """
 
 from __future__ import annotations
@@ -46,6 +46,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from figure import print_report, process_course  # noqa: E402
+from tone import tone_issues  # noqa: E402
 from typst_env import STYLES, TEMPLATES, common_args, pick_font, require_typst, resolve_style, sync_templates, typst  # noqa: E402
 from validate import content_hash, evidence_summary, load_course, markup_fields, summary_warnings  # noqa: E402
 from verify import settle, verification_states  # noqa: E402
@@ -286,11 +287,13 @@ def main(argv: list[str] | None = None) -> int:
     old_hashes = {} if stale_all else state.get("questions", {})
 
     hashes = {qid: content_hash(course_path, q) for qid, q in course.questions.items()}
+    # 미리보기 캐시는 끝말까지 본다 (검증 해시는 말투를 맞춘 것을 바뀐 것으로 치지 않지만 찍히는 글은 달라진다)
+    shown = {qid: content_hash(course_path, q, raw=True) for qid, q in course.questions.items()}
     in_set = set(course.ordered_ids) if opts.set_name else set(hashes)  # 세트 빌드는 그 세트의 문제만 검사한다
     changed = [
         qid
         for qid in sorted(in_set)
-        if old_hashes.get(qid) != hashes[qid] or not (preview_dir / f"{qid}.png").is_file()
+        if old_hashes.get(qid) != shown[qid] or not (preview_dir / f"{qid}.png").is_file()
     ]
 
     def check(qid: str):
@@ -311,7 +314,7 @@ def main(argv: list[str] | None = None) -> int:
         (preview_dir / f"{qid}.png").unlink(missing_ok=True)
 
     # 실패한 문제는 기록하지 않아 다음 빌드에서 다시 검사된다.
-    write_json(state_path, {"env": env, "questions": {qid: hashes[qid] for qid in in_set if qid not in failed}})
+    write_json(state_path, {"env": env, "questions": {qid: shown[qid] for qid in in_set if qid not in failed}})
 
     if failed:
         for qid, msg in failed.items():
@@ -410,6 +413,14 @@ def main(argv: list[str] | None = None) -> int:
             print(f"  검증 탈락 {len(made_flagged)}개: {', '.join(made_flagged)}")
         if past_flagged:
             print(f"  기출 검토 필요 {len(past_flagged)}개: {', '.join(past_flagged)}  (references/past.md 5절)")
+    # 말투는 검증이 모두 끝난 뒤 마지막 빌드에서 맞춘다. 끝말만 고치면 검증 기록이 남는다 (references/authoring.md)
+    if lang == "ko" and not unverified and not flagged:
+        tone = {qid: tone_issues(course.questions[qid]) for qid in course.ordered_ids}
+        tone = {qid: bad for qid, bad in tone.items() if bad}
+        if tone:
+            print(f"  말투 {len(tone)}개: 지시는 ~시오, 상황 설명은 ~이다로. 지시면 끝말만 고치고 다시 빌드한다 (검증은 남는다). 상황 설명이면 그대로 둔다")
+            for qid, bad in tone.items():
+                print(f"    {qid}: " + " | ".join(bad))
 
     if opts.watch:
         problems = pdf_name(course_path, opts.set_name, style, "problems")

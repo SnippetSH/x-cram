@@ -25,6 +25,7 @@
 
 필요한 방식이 모두 pass면 문제의 status가 verified, 하나라도 fail이면 flagged가 된다.
 기록은 work/verify_ledger.json에 문제 내용의 해시와 함께 남는다. 내용이 바뀌면 그 문제의 기록은 무효가 된다.
+발문·보기의 문장 끝 어미만 바꾼 것(말투 맞추기)은 바뀐 것으로 치지 않는다 (tone.py).
 단 transcription(발문·보기·그림)과 blind_solve(유형·발문·보기·그림·정답·채점 기준)는 그 부분이 그대로면 남는다.
 해설이나 sources만 고쳤으면 source_support 등 나머지만 다시 한다.
 """
@@ -120,8 +121,8 @@ SCOPED = {
 SOLVE_FIELDS = ("type", "stem", "choices", "figures")
 
 
-def solve_hash(course: Course, q: dict) -> str:
-    return content_hash(course.path, {k: q[k] for k in SOLVE_FIELDS if k in q})
+def solve_hash(course: Course, q: dict, raw: bool = False) -> str:
+    return content_hash(course.path, {k: q[k] for k in SOLVE_FIELDS if k in q}, raw=raw)
 
 
 def has_current_answer(course: Course, q: dict, h: str | None = None) -> bool:
@@ -131,23 +132,25 @@ def has_current_answer(course: Course, q: dict, h: str | None = None) -> bool:
         return False
     packet = _load(course.path / "work" / "verify" / "blind" / f"{q['id']}.json", {})
     if packet.get("solve_hash"):
-        return packet["solve_hash"] == solve_hash(course, q)
+        # 발문·보기의 끝말을 그대로 보던 때의 묶음도 알아본다 (말투만 맞춰도 받아 둔 답이 남게)
+        return packet["solve_hash"] in (solve_hash(course, q), solve_hash(course, q, raw=True))
     # solve_hash가 없던 때의 묶음: 내용 전체가 같거나, 발문·보기가 같으면 쓴다
     if _same_content(course, q, packet.get("hash"), h or content_hash(course.path, q)):
         return True
     return packet.get("stem") == q["stem"] and packet.get("choices") == q.get("choices") and not q.get("figures")
 
 
-def scope_hash(course: Course, q: dict, method: str) -> str | None:
+def scope_hash(course: Course, q: dict, method: str, raw: bool = False) -> str | None:
     fields = SCOPED.get(method)
     if not fields:
         return None
-    return content_hash(course.path, {k: q[k] for k in fields if k in q})
+    return content_hash(course.path, {k: q[k] for k in fields if k in q}, raw=raw)
 
 
 def _carried(course: Course, q: dict, results: dict) -> dict:
     """내용이 바뀐 문제에서, 해당 부분이 그대로인 검증 기록만 남긴다."""
-    return {m: r for m, r in results.items() if m in SCOPED and r.get("scope_hash") and r["scope_hash"] == scope_hash(course, q, m)}
+    return {m: r for m, r in results.items()
+            if m in SCOPED and r.get("scope_hash") and r["scope_hash"] in (scope_hash(course, q, m), scope_hash(course, q, m, raw=True))}
 
 
 def has_lectures(course: Course) -> bool:
@@ -155,10 +158,12 @@ def has_lectures(course: Course) -> bool:
 
 
 def _same_content(course: Course, q: dict, stored: str | None, h: str) -> bool:
-    """기록의 해시가 지금 내용과 같은가. difficulty를 해시에 넣던 때의 기록도 알아본다 (난이도만 다시 적어도 기록이 남게)."""
+    """기록의 해시가 지금 내용과 같은가. 예전 방식으로 남긴 기록도 알아본다:
+    발문·보기의 끝말을 그대로 보던 때(말투만 맞춰도 기록이 남게), difficulty를 해시에 넣던 때(난이도만 다시 적어도 기록이 남게)."""
     if not stored:
         return False
-    return stored == h or ("difficulty" in q and stored == content_hash(course.path, q, legacy=True))
+    return (stored == h or stored == content_hash(course.path, q, raw=True)
+            or ("difficulty" in q and stored == content_hash(course.path, q, legacy=True)))
 
 
 def ledger_path(course: Course) -> Path:
@@ -230,6 +235,15 @@ def settle(course: Course, ids: list[str] | None = None) -> None:
         if qid in ledger and _same_content(course, q, ledger[qid].get("hash"), st["hash"]):
             ledger[qid]["hash"] = st["hash"]
             ledger[qid]["verdict"] = st["verdict"]
+            # 예전 방식의 부분 해시도 지금 방식으로 고쳐 적는다 (뒤에 말투를 맞춘 다음 해설을 고쳐도 남게)
+            for m, r in ledger[qid].get("results", {}).items():
+                if r.get("scope_hash"):
+                    r["scope_hash"] = scope_hash(course, q, m)
+        packet_path = course.path / "work" / "verify" / "blind" / f"{qid}.json"
+        packet = _load(packet_path, {})
+        if packet.get("solve_hash") and packet["solve_hash"] == solve_hash(course, q, raw=True) != solve_hash(course, q):
+            packet["solve_hash"] = solve_hash(course, q)
+            _write(packet_path, packet)
     _write(ledger_path(course), ledger)
 
 
