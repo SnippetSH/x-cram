@@ -57,6 +57,9 @@ xcram verify prepare <과목 폴더>
 (Antigravity 등 읽기 전용/쓰기 가능 서브에이전트가 구분된 환경에서는 `work/verify/answers/<id>.json`을 직접 써야 하므로 `self` 등 쓰기 도구가 있는 서브에이전트를 사용한다.) 지시할 것:
 
 - `work/verify/blind/`의 문제와 이미지, `work/summary/`(있으면), `work/extracted/lectures/`만 본다.
+  **색인 모드**(x-tutor 카드가 있는 과목)면 `prepare`가 찍는 대로 색인으로 찾게 한다: `xcram search … --kind lecture solution summary`와
+  `xcram card … --kind lecture solution summary`. `--kind`는 빼지 말라고 지시에 그대로 넣는다. 만든 문제와 해설(`question`)과 기출(`exam`)도 색인에 있어서
+  열면 정답이 보인다 (`card --kind`는 다른 종류의 id를 열지 않고, 이어진 것으로도 보이지 않게 한다). 카드 파일(`work/index/`)을 직접 열지 않게 한다.
   강의자료가 없는 과목(기출만 정리)은 풀이 묶음에 `no_lectures: true`가 있다: 일반 지식으로 풀고, 아래의 "강의자료 밖 지식이 필요함"은 흠으로 치지 않는다.
   `questions/`, `work/verify/judge/`, `work/blueprint.json`은 보지 않는다.
 - 문제마다 `work/verify/answers/<id>.json`을 쓴다:
@@ -127,7 +130,7 @@ xcram verify record <과목 폴더> q-0002 blind_solve pass --note "지적 기�
 "통과시킬 이유"가 아니라 "흠"을 찾으라고 지시한다. 별도 에이전트 없이 직접 판정했다면 마지막 보고에 그 사실을 밝힌다.
 
 - **`source_support`**: `sources`에 적힌 쪽(`work/extracted/lectures/<파일>/all.txt`의 해당 쪽, 필요하면 이미지)을
-  다시 읽고, 정답과 해설의 주장, 객관식 보기 각각의 참·거짓이 그 쪽 내용으로 뒷받침되는지 본다.
+  다시 읽고 (색인 모드에서도 카드가 아니라 **원본 쪽**을 읽는다. 카드는 에이전트가 쓴 것이라 틀릴 수 있다), 정답과 해설의 주장, 객관식 보기 각각의 참·거짓이 그 쪽 내용으로 뒷받침되는지 본다.
   기억이나 상식으로 판정하지 않는다.
   **묻는 주제가 강의에 있는지도 본다.** 사실 하나하나가 뒷받침되어도 문제가 강의에 없는 이론(고장 진단, 상태 식별 실험, 형식 증명 등)을 묻으면 탈락이다
   ([generate.md](generate.md)의 "강의와 기출이 다루는 개념 안에서 어렵게 한다").

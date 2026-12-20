@@ -22,7 +22,7 @@
 
     xcram index <과목 폴더> [--todo] [--audit N] [--pack] [--verdict ID=판정 ...]   카드·시험 단서·문제 색인, 카드를 쓸 파일과 쪽, 카드 대조
     xcram search <과목 폴더> "질의" [--kind K] [--topic T] [--file F] [-k 8] [--scope S] [--first]   색인에서 찾기 (짧은 행). --first: 낱말이 처음 나오는 강의 쪽
-    xcram card <과목 폴더> <id ...> [--part j] [--budget 줄]   카드 전체. 시험 문항·문제·요약 id도 된다. --part: 문항의 소문항 하나만
+    xcram card <과목 폴더> <id ...> [--part j] [--kind K ...] [--budget 줄]   카드 전체. 시험 문항·문제·요약 id도 된다. --part: 문항의 소문항 하나만. --kind: 그 종류만 연다
     xcram page <과목 폴더> <파일 또는 카드 id> [쪽 ...] [--pdf]   원본 쪽의 글과 이미지 경로 (쪽은 슬라이드에 찍힌 번호). 글이 깨진 쪽을 알린다
     xcram map <과목 폴더> [--start] [--file F] [--scope S] [--budget 줄]   과목 지도: 강의 목차, 토픽, 기출, 약점. --file: 파일 하나의 목차만
     xcram weak <과목 폴더> [add|seen|resolved ...]   약점 기록
@@ -31,6 +31,7 @@
 
     xcram scope <과목 폴더> [set 이름 파일[:쪽] ... | use 이름|all | rm 이름]   시험 범위. 정해 두면 search, map, stats, pool, draw가 그 안에서만 본다
     xcram stats <과목 폴더> [-k 20]            목차 줄마다 이어진 문항 수·연도·배점·후기 언급·약점, 한 번도 묻지 않은 곳
+    xcram stats <과목 폴더> --draft-topics     토픽 지도 초안(work/topic_map.draft.json): 목차 줄마다 쪽 범위·시험 단서·강의 비중·출제 집계
     xcram repeats <과목 폴더>                  다른 시험끼리 비슷한 문항: 재출제, 수·이름만 바꾼 변형 후보
     xcram link <과목 폴더> suggest [문항 id ...] | add|rm <카드 id> <문항 id[#소문항]> ...   강의 쪽 ↔ 시험 문항: 후보 보기, 잇기, 떼기
     xcram audit <과목 폴더> [N] [--pack [카드 id ...]] [--verdict ID=판정 ...]   카드 대조: 뽑기, 카드·원본·이어진 문항을 한 번에 보기, 판정 적기

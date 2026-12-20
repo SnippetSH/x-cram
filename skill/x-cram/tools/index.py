@@ -7,7 +7,7 @@
     xcram index  <과목 폴더> --verdict ID=판정[:메모] …   대조 결과를 work/index/audit.json에 적는다 (ok | flaw | wrong)
     xcram audit  <과목 폴더> [N] [--pack [id …]] [--verdict …]   위 셋을 한 명령으로
     xcram search <과목 폴더> "질의" [--kind K …] [--topic T] [--file F] [-k 8] [--scope S] [--first]
-    xcram card   <과목 폴더> <id …> [--part j] [--budget 줄]   카드 전체 (L1). 시험 문항·문제·요약의 id도 된다. --part: 소문항 하나만
+    xcram card   <과목 폴더> <id …> [--part j] [--kind K …] [--budget 줄]   카드 전체 (L1). 시험 문항·문제·요약의 id도 된다. --part: 소문항 하나만. --kind: 그 종류만 연다
     xcram page   <과목 폴더> <파일 또는 카드 id> [쪽 …]   원본 글과 쪽 이미지 경로 (L2). 쪽은 슬라이드에 찍힌 번호 (--pdf: PDF의 쪽)
     xcram map    <과목 폴더> [--start] [--scope S] [--budget 줄]   과목 지도 (L0). --start: 풀이 스타일·설정·최근 대화 메모까지
     xcram map    <과목 폴더> --file F             파일 하나의 목차와 그 내용을 물은 시험 단서만
@@ -47,7 +47,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from jsonschema import Draft202012Validator  # noqa: E402
 from scope import Scope, hidden_ids, load_scope, notice as scope_notice  # noqa: E402
-from textkit import close, find_repeats, garbled, hint, overlay_groups  # noqa: E402
+from textkit import close, find_repeats, garbled, hint, overlay_groups, part_marks  # noqa: E402
 from validate import PLACEHOLDER, SCHEMA_DIR, load_course  # noqa: E402
 
 CARD_GROUPS = {"lectures": "lecture", "solutions": "solution"}  # 카드를 쓰는 분류 → 색인의 kind
@@ -259,11 +259,19 @@ def _squash(text: str) -> str:
     return re.sub(r"\s+", "", text)
 
 
+# 진법 아래첨자: 53_10, (0.7)_10, 1101_{2}, 45.75₁₀. 뽑힌 글에는 아래첨자가 떨어져 있거나 빠져 있으므로 수와 떼어 놓는다
+_RADIX_SUB = re.compile(r"(?<=[0-9a-f)])_\{?(?:2|8|10|16)\}?(?![0-9a-z])|[₀-₉]+")
+
+
 def fact_tokens(fact: str) -> list[str]:
-    """사실 한 줄에서 견줄 토막: 16진수·2진수, 소수, 두 자리 넘는 수. 한 자리 수와 이름에 붙은 숫자(R13, REV16)는 뺀다."""
+    """사실 한 줄에서 견줄 토막: 16진수·2진수, 소수, 두 자리 넘는 수. 한 자리 수와 이름에 붙은 숫자(R13, REV16)는 뺀다.
+    진법 아래첨자(53_10의 10)는 수에 붙이지 않는다. 0과 1뿐인 네 자리 이하(상태 코드 01, 진리표 칸 110)는 어느 쪽에나 흔해 견주지 않는다."""
     found = []
+    fact = _RADIX_SUB.sub(" ", fact)
     for m in _FACT_TOKEN.finditer(unicodedata.normalize("NFKC", fact).lower()):
         token = re.sub(r"[,_]", "", m.group(0))
+        if re.fullmatch(r"[01]{1,4}", token):
+            continue
         if token not in found:
             found.append(token)
     return found
@@ -395,6 +403,7 @@ class Collected:
     labels: dict[str, PageLabels] = field(default_factory=dict)  # 파일 이름(확장자 없이) → 쪽 번호 대응
     fact_tokens: int = 0  # 기계 검사로 견준 수치 토막 수
     fact_audited: int = 0  # 글에서는 못 찾았지만 원본과 견준 기록(맞음·흠)이 있어 표시를 뗀 토막 수
+    fact_garbled: list = field(default_factory=list)  # [(카드 id, 못 찾은 토막 수)]: 뽑힌 글이 깨진 쪽이라 글로 견주지 못한 것
     repeats: list[dict] = field(default_factory=list)  # 다른 시험끼리의 재출제·변형 후보 쌍 (textkit.find_repeats)
     errors: list[str] = field(default_factory=list)
     warnings: list[str] = field(default_factory=list)
@@ -435,13 +444,11 @@ def _has_part(text: str, part: str) -> bool:
     return re.search(r"(?mi)^\s*\(?" + re.escape(part) + r"\s*[.):]", text) is not None
 
 
-_PART_LINE = re.compile(r"^\s*\(?(?:[A-Za-z]|\d{1,2}|[ㄱ-ㅎ]|[가나다라마바사아자차카타파하])\s*[.):]")
-
-
 def pick_part(text: str, part: str) -> tuple[str, str] | None:
-    """문항 원문에서 (공통 발문, 그 소문항)만 뽑는다. 소문항은 줄머리에 표시가 있어야 한다. 못 찾으면 None."""
+    """문항 원문에서 (공통 발문, 그 소문항)만 뽑는다. 소문항은 줄머리에 표시가 있어야 한다. 못 찾으면 None.
+    첫 줄의 문항 번호 머리('5. (50 pts) …')는 소문항이 아니라 공통 발문이다 (textkit.part_marks)."""
     lines = text.splitlines()
-    marks = [i for i, line in enumerate(lines) if _PART_LINE.match(line)]
+    marks = [i for i, _label in part_marks(lines)]
     start = next((i for i in marks if _has_part(lines[i], part)), None)
     if start is None:
         return None
@@ -577,6 +584,11 @@ def collect(course: Path) -> Collected:
             if card_digest(card) in audited or card_digest(card, links=True) in audited:
                 c.fact_audited += len(missing)
                 missing = []
+            # 뽑힌 글이 깨진 쪽(수식 개체가 한 글자씩 흩어진 쪽)에서 못 찾은 값은 잘못 옮긴 값이라는 표시가 아니다: 따로 센다
+            broken = missing if src.kind == "lecture" and card["page"] in cf.garbled else []
+            if broken:
+                c.fact_garbled.append((card["id"], len(broken)))
+                missing = []
             evidence = [r for r in card.get("evidence", []) if split_ref(r)[0] in evidence_ids]
             solves = [r for r in card.get("solves", []) if split_ref(r)[0] in item_ids]
             c.links += [(card["id"], "evidence", *split_ref(r)) for r in evidence] + [(card["id"], "solves", *split_ref(r)) for r in solves]
@@ -587,6 +599,9 @@ def collect(course: Path) -> Collected:
                     ["물은 시험 단서", show_refs(evidence)], ["푸는 문항", show_refs(solves)]]
             if missing:
                 show.append(["글에서 확인 안 된 수치", f"{', '.join(missing)}  (이 쪽에서 뽑은 글에 없다. 그림 안의 값이거나 잘못 옮긴 값이다. "
+                             f"이 값을 답에 쓰려면 쪽 이미지를 본다: xcram page <과목 폴더> {card['id']})"])
+            if broken:
+                show.append(["글이 깨진 쪽에서 확인 못 한 수치", f"{', '.join(broken)}  (뽑힌 글이 흩어져 있어 글로 견주지 못했다: {cf.garbled[card['page']]}. "
                              f"이 값을 답에 쓰려면 쪽 이미지를 본다: xcram page <과목 폴더> {card['id']})"])
             if card.get("needs_original"):
                 show.append(["원본 필요", f"글로 옮기지 못한 쪽이다. 쪽 이미지를 본다: xcram page <과목 폴더> {card['id']}"])
@@ -893,7 +908,7 @@ def render_file(c: Collected, pattern: str) -> str | None:
     known = _known_evidence(c)
     items = {x["id"]: x for x in (c.evidence or {}).get("items", [])}
     hints = {x["id"]: x for x in (c.evidence or {}).get("hints", [])}
-    lines = ["(쪽 번호는 슬라이드에 찍힌 번호다. `시험: id(b, e)`의 괄호는 그 문항의 소문항)"]
+    lines = ["(쪽 번호는 슬라이드에 찍힌 번호다. x-cram의 sources·#src는 PDF 쪽(카드 id의 #pN)을 쓴다. `시험: id(b, e)`의 괄호는 그 문항의 소문항)"]
     for cf in hits:
         lines += _file_block(cf, known)
         asked = group_refs(r for card in cf.cards for r in card.get("evidence", []) if split_ref(r)[0] in known)
@@ -919,7 +934,8 @@ def render_map(c: Collected, scope: Scope | None = None) -> str:
     hidden = scope_hidden(c, scope)
     lines = [f"# 과목 지도: {name}", "",
              "(xcram index / xcram map이 만든다. 직접 고치지 않는다. 자세한 내용은 xcram search → xcram card로 찾는다)",
-             "(쪽 번호는 슬라이드에 찍힌 번호다. 근거에는 이 번호를 단다. `시험: id(b, e)`의 괄호는 그 문항의 소문항)", ""]
+             "(쪽 번호는 슬라이드에 찍힌 번호다. 학생에게 답할 때 근거에는 이 번호를 단다. "
+             "x-cram이 문제의 sources와 요약의 #src에 적는 쪽은 PDF 쪽(카드 id의 #pN)이다. `시험: id(b, e)`의 괄호는 그 문항의 소문항)", ""]
     if c.profile.get("scope"):
         lines += [f"범위: {c.profile['scope']}", ""]
     if scope is not None:
@@ -1310,12 +1326,17 @@ def facts_line(c: Collected) -> str:
     if not c.fact_tokens:
         return "사실 검사: 견줄 수치가 없다"
     missing = sum(len(doc.unverified) for doc in flagged)
-    line = f"사실 검사(기계): 카드의 수치 {c.fact_tokens}개 중 {c.fact_tokens - missing - c.fact_audited}개를 그 쪽의 글에서 찾음"
+    garbled = sum(n for _, n in c.fact_garbled)
+    line = f"사실 검사(기계): 카드의 수치 {c.fact_tokens}개 중 {c.fact_tokens - missing - c.fact_audited - garbled}개를 그 쪽의 글에서 찾음"
     if c.fact_audited:
         line += f", {c.fact_audited}개는 글에 없지만 원본과 견준 기록이 있음"
     if flagged:
         line += (f". 못 찾은 것 {missing}개 (카드 {len(flagged)}장: {', '.join(doc.id for doc in flagged[:12])}"
                  + (" …" if len(flagged) > 12 else "") + "). 그림 안의 값이거나 잘못 옮긴 값이다")
+    if c.fact_garbled:
+        ids = [cid for cid, _ in c.fact_garbled]
+        line += (f". 뽑힌 글이 깨진 쪽이라 견주지 못한 것 {garbled}개 (카드 {len(ids)}장: {', '.join(ids[:6])}"
+                 + (" …" if len(ids) > 6 else "") + "): 그 값을 쓰려면 쪽 이미지를 본다")
     return line
 
 
@@ -1333,7 +1354,7 @@ def _audit(course: Path, opts) -> int:
     seed = opts.seed if opts.seed is not None else random.randrange(10_000)
     # 기계 검사로 수치를 확인하지 못한 카드부터 뽑고, 남는 자리를 나머지에서 뽑는다
     rng = random.Random(seed)
-    flagged_ids = {doc.id for doc in c.docs if doc.unverified}
+    flagged_ids = {doc.id for doc in c.docs if doc.unverified} | {cid for cid, _ in c.fact_garbled}  # 글로 확인 못 한 카드부터 대조한다
     first = [x for x in cards if x[1]["id"] in flagged_ids]
     rest = [x for x in cards if x[1]["id"] not in flagged_ids]
     rng.shuffle(first)
@@ -1720,12 +1741,16 @@ def cmd_card(argv: list[str]) -> int:
     ap.add_argument("ids", nargs="+", help="xcram search가 돌려준 id")
     ap.add_argument("--part", help="시험 문항의 소문항 하나만: 공통 발문과 그 소문항, 그 소문항에 이어진 것만 찍는다 (--part j)")
     ap.add_argument("--budget", type=int, metavar="줄", help="출력 줄 수의 상한. 넘으면 접고 몇 줄을 뺐는지 알린다")
+    ap.add_argument("--kind", nargs="+", choices=KINDS,
+                    help="이 종류만 연다. 다른 종류의 id는 열지 않고, 이어진 것도 이 종류만 보인다 (가리고 푸는 쪽: --kind lecture solution summary)")
     ap.add_argument("--json", action="store_true")
     opts = ap.parse_args(argv)
     course = _course(opts.course)
     con = open_db(course)
     scope = load_scope(course)
     set_budget(None if opts.json else opts.budget)
+    allowed = set(opts.kind or KINDS)
+    kinds_of = dict(con.execute("SELECT id, kind FROM docs").fetchall()) if opts.kind else {}
     status, payload = 0, []
     try:
         outside = hidden_ids(con.execute("SELECT id, kind, file, page, label FROM docs").fetchall(),
@@ -1739,10 +1764,16 @@ def cmd_card(argv: list[str]) -> int:
                 status = 1
                 continue
             did, kind, fname, page, data, label = row
+            if kind not in allowed:
+                out(f"[{did}] {kind}: 여기서는 열지 않는다 (--kind {' '.join(opts.kind)}만 연다)")
+                status = 1
+                continue
             data = json.loads(data)
             base = re.sub(r"(#p\d+)#\d+$", r"\1", did)
             incoming: dict[str, dict[str, list[str]]] = defaultdict(dict)  # 관계 → {어디서: [소문항 …]}
             for src, rel, part in con.execute("SELECT src, rel, part FROM links WHERE dst IN (?, ?) ORDER BY src", (did, base)):
+                if opts.kind and (kinds_of.get(src) or kinds_of.get(re.sub(r"(#p\d+)#\d+$", r"\1", src)) or kinds_of.get(src.split("#")[0])) not in allowed:
+                    continue  # 열 수 없는 종류는 이어진 것으로도 보이지 않는다 (가리고 푸는 쪽에 문제·해설이 드러나지 않게)
                 parts = incoming[rel].setdefault(src, [])
                 if part and part not in parts:
                     parts.append(part)

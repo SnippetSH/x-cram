@@ -195,13 +195,24 @@ def similarity(a: str, b: str) -> dict:
 # ── 소문항 ──────────────────────────────────────────────────
 
 _PART_LINE = re.compile(r"^\s*\(?([A-Za-z]|\d{1,2}|[ㄱ-ㅎ]|[가나다라마바사아자차카타파하])\s*[.):]")
+_FIRST_MARKS = {"1", "a", "ㄱ", "가", "i"}  # 소문항 목록이 시작하는 표시
+
+
+def part_marks(lines: list[str]) -> list[tuple[int, str]]:
+    """소문항 표시가 있는 줄: [(줄 번호, 표시) …]. 첫 줄의 문항 번호 머리('5. (50 pts) …')는 뺀다:
+    첫 글줄의 표시 다음에 오는 표시가 목록의 처음(1, a, ㄱ …)이면 첫 줄의 것은 소문항이 아니라 문항 번호다."""
+    marks = [(i, m.group(1)) for i, line in enumerate(lines) if (m := _PART_LINE.match(line))]
+    first = next((i for i, line in enumerate(lines) if line.strip()), None)
+    if len(marks) >= 2 and marks[0][0] == first and marks[1][1].lower() in _FIRST_MARKS:
+        marks = marks[1:]
+    return marks
 
 
 def split_parts(text: str) -> tuple[str, list[tuple[str, str]]]:
     """문항 원문 → (공통 발문, [(소문항 표시, 그 소문항의 글) …]). 소문항은 줄머리의 표시(a. / (2) / ㄴ.)로 나눈다.
-    표시가 하나뿐이면 소문항으로 보지 않는다 (본문의 '1.' 같은 것)."""
+    표시가 하나뿐이면 소문항으로 보지 않는다 (본문의 '1.' 같은 것). 첫 줄의 문항 번호 머리는 공통 발문에 든다 (part_marks)."""
     lines = text.splitlines()
-    marks = [(i, m.group(1)) for i, line in enumerate(lines) if (m := _PART_LINE.match(line))]
+    marks = part_marks(lines)
     if len(marks) < 2:
         return text.strip(), []
     parts = []

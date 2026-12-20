@@ -3,6 +3,7 @@
 
     xcram repeats <과목 폴더> [--threshold 0.5]        다른 시험끼리 비슷한 문항: 재출제·수와 이름만 바꾼 변형 후보
     xcram stats   <과목 폴더> [-k 20] [--scope S]      목차 줄마다 이어진 문항 수·연도·배점·후기 언급·약점, 한 번도 묻지 않은 곳
+    xcram stats   <과목 폴더> --draft-topics           토픽 지도 초안(work/topic_map.draft.json): 목차 줄마다 토픽 후보
     xcram link    <과목 폴더> suggest [문항 id …]      문항(소문항)마다 그 내용을 다룰 만한 강의 쪽 후보와 겹친 낱말
     xcram link    <과목 폴더> add <카드 id> <문항 id[#소문항]> …   카드의 evidence에 잇는다 (rm: 뗀다)
     xcram alias   <과목 폴더> [add 말 말 … | rm 말]    동의어 묶음 (work/aliases.json). 검색이 질의어를 묶음의 다른 말로도 넓혀 찾는다
@@ -151,16 +152,87 @@ def gather_stats(c, scope) -> dict:
             "asked": asked_rows, "gaps": gaps, "unlinked_items": unlinked}
 
 
+def _slug(text: str) -> str:
+    return re.sub(r"[^a-z0-9]+", "-", text.casefold()).strip("-")
+
+
+_HEAD_TITLE = re.compile(r"^\s*(objectives?|learning objectives|outline|contents|overview|agenda|목표|학습 목표|개요|목차)\b", re.I)
+
+
+def _dominant(cards: list[dict]) -> str:
+    tally = Counter(t for card in cards for t in card.get("topics", []))
+    return tally.most_common(1)[0][0] if tally else ""
+
+
+def draft_topics(c, scope) -> list[dict]:
+    """토픽 지도 초안: 강의 목차 줄을 토픽 후보로 삼되, 같은 파일에서 이어지는 줄이 같은 토픽(카드 토픽의 최빈값)이면 합치고,
+    'Objectives' 같은 머리 쪽은 다음 줄에 붙인다. 쪽 범위·이어진 시험 단서·강의 비중(카드를 쓴 쪽 수)·출제 집계를 채우고
+    weight·grade·asked_as는 비워 둔다 (읽고 정할 것)."""
+    st = gather_stats(c, scope)
+    known = _known_evidence(c)
+    items = {x["id"] for x in (c.evidence or {}).get("items", [])}
+    counted = {(r["file"], tuple(r["pdf_pages"])): r for r in st["asked"] + st["gaps"]}
+    groups, total = [], 0  # [{cf, rows: [목차 줄], cards}]
+    for cf in c.cardfiles:
+        if cf.source.kind != "lecture":
+            continue
+        by_page = defaultdict(list)
+        for card in cf.cards:
+            by_page[card["page"]].append(card)
+        for r in outline_rows(cf, known, scope):
+            cards = [card for p in r["pages"] for card in by_page.get(p, [])]
+            total += len(cards)
+            prev = groups[-1] if groups and groups[-1]["cf"] is cf else None
+            head = prev is not None and len(prev["rows"]) == 1 and _HEAD_TITLE.match(prev["rows"][0]["title"]) and not prev["rows"][0]["refs"]
+            if prev is not None and (head or (_dominant(cards) and _dominant(cards) == _dominant(prev["cards"]))):
+                prev["rows"].append(r)
+                prev["cards"] += cards
+            else:
+                groups.append({"cf": cf, "rows": [r], "cards": cards})
+    topics, used = [], Counter()
+    for i, g in enumerate(groups, 1):
+        cf, rows, cards = g["cf"], g["rows"], g["cards"]
+        titles = [r["title"] for r in rows if not _HEAD_TITLE.match(r["title"]) or len(rows) == 1]
+        tally = Counter(t for card in cards for t in card.get("topics", []))
+        base = _dominant(cards) or _slug(titles[0]) or f"{_slug(cf.source.stem) or 'topic'}-{i}"
+        used[base] += 1
+        tid = base if used[base] == 1 else f"{base}-{used[base]}"
+        refs = group_refs([ref for r in rows for ref in r["refs"]])
+        stats = [counted.get((cf.source.stem, tuple(r["pages"])), {}) for r in rows]
+        asked = {}  # 문항 id → 배점. 한 문항이 합친 줄 여럿에 이어져 있어도 한 번만 센다
+        exams = Counter()
+        for x in stats:
+            for it in x.get("items", []):
+                if it["id"] not in asked:
+                    exams[it["exam"] + (" 후기" if it["fidelity"] == "recalled" else "")] += 1
+                asked[it["id"]] = max(asked.get(it["id"], 0), it["points"])
+        topics.append({
+            "id": tid, "title": " · ".join(dict.fromkeys(titles)),
+            "lectures": [{"file": cf.source.path.name, "pages": [p for r in rows for p in r["pages"]]}],
+            "evidence": [ref for ref in refs if ref in items] + [ref for ref in refs if ref not in items],
+            "lecture_share": round(len(cards) / total, 3) if total else 0,
+            "weight": None, "grade": None, "asked_as": [], "note": "",
+            "draft": {"cards": len(cards), "outline_rows": len(rows), "card_topics": [t for t, _ in tally.most_common()],
+                      "n_items": len(asked), "points": round(sum(asked.values()), 2), "exams": dict(exams),
+                      "hints": list(dict.fromkeys(h for x in stats for h in x.get("hints", [])))},
+        })
+    return topics
+
+
 def cmd_stats(argv: list[str]) -> int:
     ap = argparse.ArgumentParser(prog="xcram stats", description="목차 줄마다 이어진 문항 수·연도·배점·후기 언급·약점, 한 번도 묻지 않은 곳")
     ap.add_argument("course", type=Path)
     ap.add_argument("-k", type=int, default=20, help="물은 곳을 위에서 몇 줄까지 (기본 20. 0이면 전부)")
     ap.add_argument("--scope", help="이 범위로 본다 (기본: xcram scope로 정해 둔 범위). all이면 범위 없이 전부")
+    ap.add_argument("--draft-topics", action="store_true",
+                    help="토픽 지도 초안을 work/topic_map.draft.json에 쓴다: 목차 줄을 토픽 후보로 (같은 토픽이 이어지는 줄은 합친다. 쪽 범위, 이어진 시험 단서, 강의 비중, 출제 집계)")
     ap.add_argument("--json", action="store_true")
     opts = ap.parse_args(argv)
     course = _course(opts.course)
     c = collect(course)
     scope = load_scope(course, opts.scope)
+    if opts.draft_topics:
+        return _write_draft(course, c, scope)
     st = gather_stats(c, scope)
     if opts.json:
         out(json.dumps(st, ensure_ascii=False, indent=2))
@@ -200,6 +272,34 @@ def cmd_stats(argv: list[str]) -> int:
     if st["unlinked_items"]:
         out(f"\n강의 쪽에 이어지지 않은 시험지 문항 {len(st['unlinked_items'])}개: {', '.join(st['unlinked_items'])}")
         out("  (범위 밖이거나 연결이 빠진 것이다. 후보 보기: xcram link <과목 폴더> suggest)")
+    return 0
+
+
+def _write_draft(course: Path, c, scope) -> int:
+    if not any(cf.cards for cf in c.cardfiles if cf.source.kind == "lecture"):
+        out("강의 카드가 없다: 초안을 만들 재료가 없다 (x-tutor의 references/cards.md로 카드를 먼저 쓴다)")
+        return 1
+    topics = draft_topics(c, scope)
+    path = course / "work" / "topic_map.draft.json"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps({"topics": topics}, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+    rows = sum(t["draft"]["outline_rows"] for t in topics)
+    out(f"토픽 지도 초안: {path} (토픽 후보 {len(topics)}개. 강의 목차 {rows}줄에서 같은 토픽이 이어지는 줄과 머리 쪽을 합쳤다)")
+    if scope is not None:
+        out(scope_notice(scope, len(scope_hidden(c, scope))))
+    out("  id · 쪽 · 강의 비중 · 이어진 문항(배점) · 후기 언급")
+    for t in topics:
+        d = t["draft"]
+        lec = t["lectures"][0]
+        span = f"{Path(lec['file']).stem} p{lec['pages'][0]}" + (f"-{lec['pages'][-1]}" if len(lec["pages"]) > 1 else "")
+        bits = [f"{t['lecture_share']:.3f}"]
+        if d["n_items"]:
+            bits.append(f"문항 {d['n_items']}" + (f"({d['points']:g}점)" if d["points"] else ""))
+        if d["hints"]:
+            bits.append(f"후기 {len(d['hints'])}")
+        out(f"  {t['id']} · {span} · " + " · ".join(bits) + f" · {one_line(t['title'], 40)}")
+    out("다음: 합치거나 나누고 weight·grade·asked_as·note를 정해 work/topic_map.json으로 쓴다 (draft 칸은 옮기지 않는다)."
+        " 이미 지도가 있으면 쓰던 토픽 id는 그대로 둔다.")
     return 0
 
 

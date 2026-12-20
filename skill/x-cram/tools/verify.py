@@ -157,6 +157,11 @@ def has_lectures(course: Course) -> bool:
     return _has_lectures(course.path)
 
 
+def _has_cards(course: Course) -> bool:
+    """x-tutor로 강의 카드를 써 둔 과목인가 (가리고 푸는 쪽이 색인으로 찾아 읽게 한다)."""
+    return any((course.path / "work" / "index" / "cards" / "lectures").glob("*.json"))
+
+
 def _same_content(course: Course, q: dict, stored: str | None, h: str) -> bool:
     """기록의 해시가 지금 내용과 같은가. 예전 방식으로 남긴 기록도 알아본다:
     발문·보기의 끝말을 그대로 보던 때(말투만 맞춰도 기록이 남게), difficulty를 해시에 넣던 때(난이도만 다시 적어도 기록이 남게)."""
@@ -375,7 +380,15 @@ def cmd_prepare(course: Course, opts) -> int:
     for line in DIFFICULTY_SCALE:
         print(f"    {line}")
     print("    계산량이나 글의 길이는 난이도가 아니다.")
-    if has_lectures(course):
+    if has_lectures(course) and _has_cards(course):
+        # 색인이 있으면 강의 카드로 찾아 읽는다. 문제·기출 해설(question)과 시험 문항(exam)은 색인에도 있으므로 종류를 막는다
+        print(f"  참고할 자료: 색인에서 찾아 읽는다. 과목 폴더는 {course.path}")
+        print('    찾기: xcram search <과목 폴더> "낱말들" --kind lecture solution summary')
+        print("    읽기: xcram card <과목 폴더> <id …> --kind lecture solution summary")
+        print("    원본 쪽(정확한 수식·그림이 필요할 때): xcram page <과목 폴더> <카드 id>, 또는 work/extracted/lectures/")
+        print("    --kind는 빼거나 바꾸지 않는다: question(만든 문제와 해설)과 exam(기출)을 열면 정답이 보인다.")
+        print("    work/index/의 카드 파일을 직접 열지 않는다.")
+    elif has_lectures(course):
         print("  참고할 자료: work/extracted/lectures/ (강의자료), work/summary/ (요약, 있으면)")
         print("  issues에는 답에 영향을 주는 흠만 적는다: 정답이 둘 이상, 정답 없음, 조건 부족, 답이 갈리는 모호한 표현,")
         print("    그림과 글이 어긋남, 강의자료 밖 지식이 필요함. 답에 영향이 없는 의견은 reasoning에 적는다.")
