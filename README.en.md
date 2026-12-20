@@ -7,6 +7,28 @@ Two agent skills for exam prep. They work with agent-based AI tools such as Clau
 - **x-cram** turns your lecture materials and whatever you know about the exam (past exams, syllabus, or student notes) into a **study summary** and a **practice exam book**, both as PDFs.
 - **x-tutor** reads the same materials once, indexes them, and **answers your questions** with the lecture file and page each answer came from. It also reviews your solutions and keeps track of what you get wrong.
 
+## Example requests
+
+### x-cram
+
+| You say | What it does |
+|---|---|
+| "Make me a practice exam in the style of past exams" | Analyzes what past exams tend to ask and writes new problems in that style |
+| "Make it harder than the past exams, but stick to the lectures" | Writes problems above past-exam difficulty, then checks how hard they actually feel when solved blind |
+| "Too easy. Make it harder" | Keeps your current book and builds a new, harder set |
+| "Clean up last year's exam" | Retypesets the original exam and adds answers and explanations |
+| "Focus on the stuff I keep getting wrong" | Targets the weak spots x-tutor has recorded |
+
+### x-tutor
+
+| You say | What it does |
+|---|---|
+| "Explain this concept again" | Explains it, citing the lecture file and page |
+| "Solve this the way my professor does" | Walks through it following the professor's posted solutions, and reviews your own work |
+| "My exam is in 5 days. Where do I start?" | Plans your review around your weak spots and the exam date |
+| "What does my professor usually ask?" | Breaks down past exams by how often each topic appears, point value, and question type |
+| "Was this on last year's exam?" | Finds similar questions and variants from other years |
+
 ## x-cram
 
 ### Features
