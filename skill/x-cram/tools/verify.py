@@ -42,7 +42,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from typst_env import SKILL, WORKDIR, common_args, pick_font, require_typst, resolve_style, run, sync_templates, typst  # noqa: E402
-from validate import HARD, Course, content_hash, difficulty_target, load_course  # noqa: E402
+from validate import HARD, Course, content_hash, difficulty_target, felt_difficulties, load_course  # noqa: E402
 from validate import has_lectures as _has_lectures  # noqa: E402
 
 METHODS = ("blind_solve", "source_support", "rubric", "recompute", "execute", "figure_check", "transcription")
@@ -256,6 +256,7 @@ DIFFICULTY_SCALE = (
     "3 응용: 개념 하나를 강의 예제와 다른 상황에 적용하거나 세 단계 이상. 흔한 착각 하나를 피해야 맞는다",
     "4 종합: 강의의 서로 다른 곳에 있는 개념 둘 이상을 엮거나, 거꾸로 풀거나, 필요한 조건을 스스로 찾아야 한다",
     "5 심화: 4에 더해 경우 나누기, 설계, 반례·오류 찾기처럼 풀이 길을 스스로 세워야 한다",
+    "발문이 식·표·상태표·상태 할당·중간 결과를 이미 주면 그 단계는 학생이 할 일이 아니다. 주어진 것에 대입하거나 따라가기만 하면 2다",
 )
 
 ANSWER_FORMAT = {
@@ -496,17 +497,10 @@ def cmd_grade(course: Course, opts) -> int:
 
 def difficulty_report(course: Course) -> None:
     """적은 난이도, 가리고 푼 쪽의 체감 난이도, 목표 분포를 견준다. 예상 문제만 본다."""
-    answers_dir = course.path / "work" / "verify" / "answers"
-    blind_dir = course.path / "work" / "verify" / "blind"
     made = [q for _, q in sorted(course.questions.items()) if q["origin"]["kind"] != "past"]
     if not made:
         return
-    felt: dict[str, float] = {}
-    for q in made:
-        ans = _load(answers_dir / f"{q['id']}.json", None)
-        packet = _load(blind_dir / f"{q['id']}.json", {})
-        if ans and isinstance(ans.get("difficulty"), (int, float)) and packet.get("stem") == q["stem"]:
-            felt[q["id"]] = ans["difficulty"]
+    felt = felt_difficulties(course.path, made)
     labeled = {q["id"]: q["difficulty"] for q in made if "difficulty" in q}
     if not labeled and not felt:
         return
@@ -517,17 +511,21 @@ def difficulty_report(course: Course) -> None:
 
     print("\n── 난이도 (예상 문제) ──")
     target = difficulty_target(course.path)
+    level = target[0] if target else None
     if target:
-        level, mix = target
+        mix = target[1]
         print(f"목표 {level}: " + " ".join(f"{k}:{mix.get(k, 0):.0%}" for k in range(1, 6)))
     if labeled:
         print(f"적은 난이도 {len(labeled)}문제  {dist(labeled.values())}  평균 {sum(labeled.values()) / len(labeled):.1f}")
     if felt:
-        print(f"푼 쪽 체감  {len(felt)}문제  {dist(felt.values())}  평균 {sum(felt.values()) / len(felt):.1f}")
+        print(f"푼 쪽 체감  {len(felt)}문제  {dist(felt.values())}  평균 {sum(felt.values()) / len(felt):.1f}  (분포는 이것으로 맞춘다)")
     easier = [(qid, labeled[qid], felt[qid]) for qid in sorted(felt) if qid in labeled and labeled[qid] - felt[qid] >= 2]
     if easier:
         print("적은 것보다 2 이상 쉽게 풀린 문제: " + ", ".join(f"{qid}({a}→{b:g})" for qid, a, b in easier))
-        print("  어렵게 다시 쓰거나(references/generate.md의 \"어렵게 만드는 법\", 다시 검증) 난이도를 낮춰 적는다 (검증 기록은 남는다)")
+        if level == "easy":
+            print("  난이도를 낮춰 적거나(검증 기록은 남는다) 목표 분포가 모자라면 다시 쓴다")
+        else:
+            print("  다시 쓴다 (references/generate.md의 \"어렵게 만드는 법\", 다시 검증). 난이도 값만 낮추지 않는다")
 
 
 def _key_text(q: dict) -> str:

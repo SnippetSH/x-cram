@@ -92,7 +92,7 @@ PowerShell·cmd는 `<스킬 폴더>\xcram.cmd <명령> ...`. 실행 권한이 �
 | 문항 수 | 말하지 않았으면: 시험 단서에 문항 수가 있으면 그 1.5~2배, 없으면 20 | `work/blueprint.json` |
 | 기출 처리 수준 | 말하지 않았으면 `standard`: 모든 기출 문항을 번호·쪽·배점·유형·요지로 등록하고 원문은 쓰는 문항만 전사한다. "대표 문항만"이면 `quick`, "전부 옮겨"·"원문 다"면 `full`. 묻지 않는다. 자세한 것은 [references/ingest.md](references/ingest.md) 2절 | `work/course_profile.json`의 `exam_coverage` |
 | 유형 비율 | **사용자가 말했으면 그대로** (족보보다 먼저다). 말하지 않았으면 시험 단서의 비율, 유형을 알 단서가 없으면 객관식 60 : 서술·단답 등 직접 쓰는 문제 40. 묻지 않는다. 자세한 것은 [references/analyze.md](references/analyze.md)의 "유형 비율" | `work/style_profile.json`의 `types` |
-| 난이도 | 사용자가 말했으면 그대로: "쉽게"·"기본 위주"면 `easy`, "어렵게"·"변별력 있게"·"고난도도"면 `hard`. 말하지 않았으면 `standard`(5단계 중 4 이상이 40%). 기출이 그보다 어려우면 기출에 맞춘다. 묻지 않는다. 자세한 것은 [references/analyze.md](references/analyze.md)의 "난이도" | `work/style_profile.json`의 `difficulty` |
+| 난이도 | 사용자가 말했으면 그대로: "쉽게"·"기본 위주"면 `easy`, "어렵게"·"변별력 있게"·"고난도도"면 `hard`(기출보다 어렵게). 말하지 않았으면 `standard`(5단계 중 4 이상이 40%). 기출이 그보다 어려우면 기출에 맞춘다. 묻지 않는다. 자세한 것은 [references/analyze.md](references/analyze.md)의 "난이도" | `work/style_profile.json`의 `difficulty` |
 
 스타일 세 가지 (`xcram styles`):
 
@@ -209,7 +209,8 @@ xcram build <과목 폴더>     # 빌드 완료 줄에 쓰인 글꼴이 찍힌�
 - 검증에서 탈락해 고쳤거나 뺀 문제
 - **검증을 다 하지 못했으면 그 사실을 맨 앞에 적는다**: 가리고 풀기(`blind_solve`)를 하지 않았거나(서브에이전트가 없는 환경 등) 빌드 출력에 "검증 필요"가 남았으면 몇 문제인지와 이유. 계산 재확인(`recompute`)만으로는 문제가 풀리는지, 정답이 하나인지 확인되지 않는다
 - 기출 처리 수준(`quick` / `standard` / `full`)과 등록한 문항 수 (원문 전사 몇 개, 요지 몇 개)
-- 난이도 수준(`easy` / `standard` / `hard`)과 분포: 적은 난이도와 가리고 푼 쪽의 체감 난이도 (`xcram verify status` 끝에 나온다). 체감이 적은 것보다 크게 낮았던 문제를 어떻게 했는지
+- 난이도 수준(`easy` / `standard` / `hard`)과 분포: 기출을 매긴 분포, 적은 난이도, 가리고 푼 쪽의 체감 난이도 (`xcram verify status` 끝에 나온다). 목표를 채웠는지는 체감으로 판단한다.
+  체감이 낮아 다시 쓴 문제와 다시 쓰기 횟수(두 번까지), `hard`면 그림을 읽어야 풀리는 문제 수와 기출의 몫(`figure_share`), 5단계 수와 목표
 - 기본값으로 정한 것(언어, 문항 수, 유형 비율, 난이도)과 확신이 낮은 것 (족보 정답을 추정한 문항, 근거 쪽의 사실만으로는 답이 정해지지 않아 일반 지식에 기댄 문제)
 - 스타일은 `workbook.json`의 `style`만 바꿔 다시 빌드하면 된다는 것
 - 다시 부르면 겹치지 않는 새 회차가 만들어지고, 있는 문제를 섞어 뽑을 수도 있다는 것

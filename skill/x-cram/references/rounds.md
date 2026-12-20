@@ -113,6 +113,7 @@ xcram verify status <과목 폴더>
 | 앞으로 계속 ("너무 쉬워", "전체적으로 어렵게") | `style_profile.json`의 `difficulty`를 `{"level": "hard", "basis": "requested"}`로 바꾸고 새 회차를 낸다 |
 | 특정 문제 ("7번 더 어렵게") | [fix.md](fix.md) |
 
+- `hard`로 바꿀 때 `difficulty.past`가 없으면 기출을 먼저 매겨 적는다. `hard` 목표는 기출보다 어려워야 하고, 그림을 읽어야 풀리는 문제도 기출의 몫 이상 낸다 ([analyze.md](analyze.md)의 "난이도", [generate.md](generate.md) 1절).
 - 어려운 회차의 새 각도는 위 순서보다 [generate.md](generate.md)의 "어렵게 만드는 법"이 먼저다. 이미 낸 쉬운 문제(`pool`의 `난1`·`난2`)의 내용을
   거꾸로 묻기, 다른 토픽과 엮기, 오류 찾기로 다시 내는 것은 새 각도로 친다 (`variant_of`를 달지 않는다).
 - 쉬운 회차를 따로 냈으면(`easy`) `validate`가 `style_profile.json`의 목표와 견주어 "난이도 2 이하가 많다"고 알릴 수 있다. 그 회차에서는 괜찮다.

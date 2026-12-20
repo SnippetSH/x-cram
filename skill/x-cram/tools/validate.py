@@ -46,6 +46,9 @@ DIFFICULTY_MIX = {
     "hard": {3: 0.3, 4: 0.45, 5: 0.25},
 }
 HARD = 4  # 이 난이도 이상을 "어려운 문제"로 센다
+SMALL_SET = 8  # 이 문항 수 이하면 5단계 자리를 기출 배점 상위 문항의 유형부터 채운다
+# 블루프린트의 4·5 자리에 적는 technique (references/generate.md의 "어렵게 만드는 법")
+TECHNIQUES = ("거꾸로 묻기", "두 개념 엮기", "낯선 상황", "조건 숨기기", "그림 읽기", "착각 겨냥", "합답형", "오류 찾기", "소문항 사다리")
 
 # xcram past import 가 뼈대에 남기는 표시. 이것이 남아 있으면 빌드하지 않는다.
 PLACEHOLDER = "@@"
@@ -285,7 +288,9 @@ def _lint(course: Course) -> None:
                 course.warnings.append(f"토픽 {t['id']}: A등급(가중치 {weight:.2f})인데 이 문제집에 문제가 없다")
             elif n >= 3 and weight and n / len(made) > 3 * weight:
                 course.warnings.append(f"토픽 {t['id']}: 가중치는 {weight:.2f}인데 문제 {n}개로 {n / len(made):.2f}를 차지한다")
-    # 5. 난이도 분포
+    # 5. 난이도: 블루프린트의 4·5 자리, 문제집의 분포
+    if course.set_name is None or course.set_name.isdigit():
+        _lint_blueprint(course)
     _lint_difficulty(course, made)
     # 6. 만든 문제가 기출 원문과 거의 같은가 (기출이면 past로 옮기고, 아니면 바꿔 낸다)
     if course.evidence:
@@ -304,28 +309,80 @@ def _lint(course: Course) -> None:
                         "기출을 그대로 실으려면 기출 재조판(past)으로 옮기고, 예상 문제면 수치·조건·묻는 각도를 바꾼다")
 
 
+def _style_profile(course_path: Path) -> dict:
+    try:
+        d = json.loads((course_path / "work" / "style_profile.json").read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError):
+        return {}
+    return d if isinstance(d, dict) else {}
+
+
+def _int_mix(mix) -> dict[int, float] | None:
+    if not isinstance(mix, dict):
+        return None
+    try:
+        out = {int(k): float(v) for k, v in mix.items()}
+    except (TypeError, ValueError):
+        return None
+    return out if sum(out.values()) > 0 else None
+
+
+def mix_mean(mix: dict[int, float]) -> float:
+    return sum(k * v for k, v in mix.items()) / sum(mix.values())
+
+
+def mix_hard(mix: dict[int, float]) -> float:
+    return sum(v for k, v in mix.items() if k >= HARD) / sum(mix.values())
+
+
 def difficulty_target(course_path: Path) -> tuple[str, dict[int, float]] | None:
     """style_profile.json의 difficulty → (수준, {난이도: 비율}). mix가 없으면 수준의 기본 분포. 정하지 않았으면 None."""
-    try:
-        d = json.loads((course_path / "work" / "style_profile.json").read_text(encoding="utf-8")).get("difficulty")
-    except (OSError, json.JSONDecodeError, AttributeError):
-        return None
+    d = _style_profile(course_path).get("difficulty")
     if not isinstance(d, dict):
         return None
     level = d.get("level", "standard")
-    mix = d.get("mix")
-    if isinstance(mix, dict):
-        try:
-            mix = {int(k): float(v) for k, v in mix.items()}
-        except (TypeError, ValueError):
-            mix = None
-    if not mix:
-        mix = DIFFICULTY_MIX.get(level)
+    mix = _int_mix(d.get("mix")) or DIFFICULTY_MIX.get(level)
     return (level, mix) if mix else None
 
 
+def past_difficulty(course_path: Path) -> dict[int, float] | None:
+    """기출 문항을 같은 기준으로 매긴 분포 (style_profile.json의 difficulty.past.mix)."""
+    d = _style_profile(course_path).get("difficulty")
+    past = d.get("past") if isinstance(d, dict) else None
+    return _int_mix(past.get("mix")) if isinstance(past, dict) else None
+
+
+def figure_share(course_path: Path) -> float | None:
+    """기출에서 그림을 읽어야 풀리는 문항의 몫 (style_profile.json의 format.figure_share)."""
+    fs = _style_profile(course_path).get("format", {}).get("figure_share")
+    value = fs.get("value") if isinstance(fs, dict) else fs
+    return float(value) if isinstance(value, (int, float)) else None
+
+
+def felt_difficulties(course_path: Path, questions: list[dict]) -> dict[str, float]:
+    """가리고 푼 쪽이 매긴 체감 난이도. 풀이 묶음의 발문이 지금 문제와 같은 것만 (고친 뒤 다시 풀지 않은 답은 뺀다)."""
+    answers = course_path / "work" / "verify" / "answers"
+    blind = course_path / "work" / "verify" / "blind"
+    out = {}
+    for q in questions:
+        try:
+            ans = json.loads((answers / f"{q['id']}.json").read_text(encoding="utf-8"))
+            packet = json.loads((blind / f"{q['id']}.json").read_text(encoding="utf-8"))
+        except (OSError, json.JSONDecodeError):
+            continue
+        if isinstance(ans, dict) and isinstance(ans.get("difficulty"), (int, float)) and packet.get("stem") == q["stem"]:
+            out[q["id"]] = ans["difficulty"]
+    return out
+
+
+def _dist(values) -> str:
+    values = list(values)
+    return " ".join(f"{k}:{sum(1 for v in values if round(v) == k)}" for k in range(1, 6))
+
+
 def _lint_difficulty(course: Course, made: list[dict]) -> None:
-    """만든 문제의 난이도 분포가 style_profile.json의 목표와 맞는가 (예상 문제 회차만: 기본 문제집과 이름이 숫자인 세트)."""
+    """만든 문제의 난이도 분포가 style_profile.json의 목표와 맞는가 (예상 문제 회차만: 기본 문제집과 이름이 숫자인 세트).
+    가리고 푼 쪽의 체감 난이도가 있으면 그것으로, 없으면 적은 난이도로 센다 (적은 값은 높게 매겨지기 쉽다)."""
     if course.set_name is not None and not course.set_name.isdigit():
         return
     if len(made) < 8:
@@ -335,20 +392,107 @@ def _lint_difficulty(course: Course, made: list[dict]) -> None:
         course.warnings.append(f"난이도(difficulty)를 적지 않은 문제 {len(unlabeled)}개: {', '.join(unlabeled[:8])}" + (" …" if len(unlabeled) > 8 else "")
                                + " (references/authoring.md의 \"난이도\" 기준으로 적는다)")
     target = difficulty_target(course.path)
-    labeled = [q["difficulty"] for q in made if "difficulty" in q]
-    if not target or len(labeled) < 8:
+    if not target:
         return
     level, mix = target
-    n = len(labeled)
-    hard_want = sum(v for k, v in mix.items() if k >= HARD)
-    easy_want = sum(v for k, v in mix.items() if k <= 2)
-    hard_got = sum(1 for d in labeled if d >= HARD)
-    easy_got = sum(1 for d in labeled if d <= 2)
-    dist = " ".join(f"{k}:{sum(1 for d in labeled if d == k)}" for k in range(1, 6))
+    # 1. hard 목표는 기출보다 어려워야 한다
+    past = past_difficulty(course.path)
+    if level == "hard" and past:
+        if mix_mean(mix) < mix_mean(past) + 0.5 or mix_hard(mix) < mix_hard(past) + 0.15:
+            course.warnings.append(
+                f"hard 목표(평균 {mix_mean(mix):.2f}, {HARD} 이상 {mix_hard(mix):.0%})가 기출(평균 {mix_mean(past):.2f}, {HARD} 이상 {mix_hard(past):.0%})보다 "
+                "충분히 어렵지 않다. 평균은 0.5 이상, 4 이상의 몫은 15%p 이상 높게 mix를 다시 정한다 (references/analyze.md의 \"난이도\")")
+    # 2. 그림을 읽어야 풀리는 문제의 몫 (hard)
+    share = figure_share(course.path)
+    if level == "hard" and share:
+        with_fig = [q for q in made if any(f.get("where") == "stem" for f in q.get("figures", []))]
+        want = round(share * len(made))
+        if len(with_fig) < want:
+            course.warnings.append(
+                f"발문에 그림이 있는 문제가 {len(with_fig)}개다. 기출에서 그림을 읽어야 풀리는 문항이 {share:.0%}이므로 hard에서는 {want}개 이상이다 "
+                "(회로도·상태 그래프·파형에서 풀이에 필요한 것을 읽어 내게 한다. references/generate.md의 \"어렵게 만드는 법\")")
+    # 3. 분포: 체감이 있으면 체감으로
+    felt = felt_difficulties(course.path, made)
+    labeled = {q["id"]: q["difficulty"] for q in made if "difficulty" in q}
+    values = {**labeled, **felt}
+    if len(values) < 8:
+        return
+    basis = f"가리고 푼 쪽의 체감 {len(felt)}문제" + (f"와 적은 난이도 {len(values) - len(felt)}문제" if len(values) > len(felt) else "") if felt else "적은 난이도"
+    n = len(values)
+    hard_want, easy_want = mix_hard(mix), sum(v for k, v in mix.items() if k <= 2) / sum(mix.values())
+    hard_got = sum(1 for d in values.values() if d >= HARD)
+    easy_got = sum(1 for d in values.values() if d <= 2)
+    dist = _dist(values.values())
+    fix = " 체감이 낮은 문제는 다시 쓴다 (난이도 값만 낮추지 않는다)" if felt and level != "easy" else ""
     if hard_got < round(hard_want * n) - max(1, round(0.1 * n)):
-        course.warnings.append(f"난이도 {HARD} 이상이 {hard_got}문제다. 목표({level})로는 {round(hard_want * n)}문제쯤이다 (지금 분포 {dist})")
+        course.warnings.append(f"난이도 {HARD} 이상이 {hard_got}문제다. 목표({level})로는 {round(hard_want * n)}문제쯤이다 ({basis} 기준 분포 {dist}).{fix}")
     if easy_got > round(easy_want * n) + max(1, round(0.15 * n)):
-        course.warnings.append(f"난이도 2 이하가 {easy_got}문제다. 목표({level})로는 {round(easy_want * n)}문제쯤이다 (지금 분포 {dist})")
+        course.warnings.append(f"난이도 2 이하가 {easy_got}문제다. 목표({level})로는 {round(easy_want * n)}문제쯤이다 ({basis} 기준 분포 {dist}).{fix}")
+    five_want = mix.get(5, 0) / sum(mix.values())
+    five_got = sum(1 for d in values.values() if d >= 5)
+    if level == "hard" and five_want and five_got < round(five_want * n) - max(1, round(0.1 * n)):
+        course.warnings.append(f"난이도 5가 {five_got}문제다. 목표(hard)로는 {round(five_want * n)}문제쯤이다 ({basis} 기준). "
+                               "강의·기출에 나온 개념 안에서 설계·경우 나누기·오류 찾기로 올린다 (강의 밖 이론이나 형식 증명으로 올리지 않는다)."
+                               + (" 다시 쓰기를 두 번 했으면 멈추고 보고한다" if felt else ""))
+
+
+def _lint_blueprint(course: Course) -> None:
+    """블루프린트(work/blueprint.json, 회차면 work/blueprint-<회차>.json)의 4·5 자리를 본다."""
+    name = "blueprint.json" if course.set_name is None else f"blueprint-{course.set_name}.json"
+    try:
+        bp = json.loads((course.path / "work" / name).read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError):
+        return
+    slots = bp.get("slots", []) if isinstance(bp, dict) else []
+    no_tech, unknown, given = [], [], []
+    for i, slot in enumerate(slots, 1):
+        if not isinstance(slot, dict) or not isinstance(slot.get("difficulty"), int) or slot["difficulty"] < HARD:
+            continue
+        tech = slot.get("technique")
+        techs = tech if isinstance(tech, list) else [tech] if tech else []
+        if not techs:
+            no_tech.append(str(i))
+        unknown += [str(t) for t in techs if t not in TECHNIQUES]
+        if slot.get("given"):
+            given.append(f"{i}({', '.join(map(str, slot['given'])) if isinstance(slot['given'], list) else slot['given']})")
+    if no_tech:
+        course.warnings.append(f"work/{name}: 난이도 4·5 자리 {', '.join(no_tech)}번에 technique(어렵게 만드는 방법)이 없다 (references/generate.md의 \"어렵게 만드는 법\")")
+    if unknown:
+        course.warnings.append(f"work/{name}: 모르는 technique {', '.join(sorted(set(unknown)))} (쓸 수 있는 것: {', '.join(TECHNIQUES)})")
+    if given:
+        course.warnings.append(f"work/{name}: 난이도 4·5 자리인데 발문이 풀이 단계를 대신 준다: {'; '.join(given)}. "
+                               "그 단계는 난이도에 들지 않는다 (주어진 것에 대입·추적만 남으면 2)")
+    # 8문제 이하: 5단계 자리가 기출에서 배점이 가장 큰 문항의 토픽을 덮는가
+    fives = {slot.get("topic") for slot in slots if isinstance(slot, dict) and slot.get("difficulty") == 5}
+    if fives and len(slots) <= SMALL_SET and course.evidence:
+        top = _top_point_topics(course, len(fives))
+        if top and {t for _, t in top} - fives:
+            course.warnings.append(
+                f"work/{name}: {len(slots)}문제라 5단계 자리는 기출에서 배점이 가장 큰 문항의 유형부터 채운다. 배점 상위: "
+                + ", ".join(f"{iid}({t})" for iid, t in top) + f". 지금 5단계 토픽: {', '.join(sorted(map(str, fives)))} "
+                "(references/generate.md 1절의 \"8문제 이하\")")
+
+
+def _top_point_topics(course: Course, n: int = 3) -> list[tuple[str, str]]:
+    """배점이 가장 큰 기출 문항 n개와 그 토픽 (토픽 지도의 evidence로 찾는다). 토픽을 못 찾은 문항은 뺀다."""
+    try:
+        topics = json.loads((course.path / "work" / "topic_map.json").read_text(encoding="utf-8")).get("topics", [])
+    except (OSError, json.JSONDecodeError, AttributeError):
+        return []
+    owner = {}
+    for t in topics:
+        for ev in t.get("evidence", []) if isinstance(t, dict) else []:
+            owner.setdefault(str(ev).split("#")[0], t.get("id"))
+    items = [x for x in course.evidence["items"] if isinstance(x.get("points"), (int, float)) and x["id"] in owner]
+    items.sort(key=lambda x: -x["points"])
+    out, seen = [], set()
+    for x in items:
+        if owner[x["id"]] not in seen:
+            out.append((x["id"], owner[x["id"]]))
+            seen.add(owner[x["id"]])
+        if len(out) == n:
+            break
+    return out
 
 
 def _check_topics(course: Course) -> None:
