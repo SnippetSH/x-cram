@@ -20,6 +20,7 @@
     no-source: "강의자료 근거 없음", out-of-scope: "강의 범위 밖",
     exam-paper: "문제지", counts: (n, p) => [#{n}문항 #{p}점], check-title: "확인 사항",
     check-body: "답안지의 해당란에 필요한 내용을 정확히 기입(표기)했는지 확인하시오.",
+    continued-column: "(다음 단에 계속)", continued-page: "(다음 쪽에 계속)",
   ),
   en: (
     exam: "Problems", solutions: "Answers & Explanations", answer: "Answer", model: "Model answer", rubric: "Rubric",
@@ -30,6 +31,7 @@
     no-source: "no lecture source", out-of-scope: "outside lecture scope",
     exam-paper: "Problems", counts: (n, p) => [#n problems, #p points], check-title: "Before you hand in",
     check-body: "Check that every answer is written in the right place.",
+    continued-column: "(continued in the next column)", continued-page: "(continued on the next page)",
   ),
 ).at(lang)
 
@@ -165,43 +167,134 @@
 
 // ── 문제 (문제편) ───────────────────────────────────────────
 
-#let question(q, number, section: none, tag: none) = block(width: 100%, breakable: false, below: style.gap, {
-  // 빌드가 번호 ↔ id ↔ 쪽수 대응표를 뽑을 때 읽는다.
+// 한 단의 높이 (csat 첫 쪽은 머리가 더 높아 이보다 낮다)
+#let column-room = 297mm - style.margin-top - style.margin-bottom
+
+// 지금 조판 중인 문제 id. 넘침 알림(<fit>)에 붙인다.
+#let current-question = state("xcram-question", none)
+
+// 발문 앞부분: 첫 문단 + 배점 + 나머지.
+// 배점 위치: 발문 앞(workbook, plain) 또는 발문 끝(csat).
+// 발문이 여러 문단이면(코드·표가 뒤따르면) 첫 문단 끝에 붙인다.
+#let stem-head(q, s) = {
+  if style.points != "end" {
+    if "points" in q [#points-tag(q)#h(0.3em)]
+    markup(s)
+  } else {
+    let parts = s.split("\n\n")
+    markup(parts.first())
+    if "points" in q [#h(0.3em)#box(points-tag(q))] // 배점이 줄 끝에서 쪼개지지 않게
+    if parts.len() > 1 {
+      parbreak()
+      markup(parts.slice(1).join("\n\n"))
+    }
+  }
+}
+
+// 발문 뒤: 그림, 보기, 풀이 공간, 출처·id 표시
+#let question-tail(q, tag) = {
+  figures(q, "stem")
+  if q.type == "mcq" {
+    v(0.3em)
+    choices-block(q)
+  }
+  answer-space(q)
+  if tag != none or style.ids {
+    align(right, {
+      if tag != none { origin-tag(tag) }
+      if tag != none and style.ids { h(0.6em) }
+      if style.ids { id-tag(q) }
+    })
+  }
+}
+
+#let question-grid(number, body) = grid(
+  columns: (style.number-width, 1fr),
+  if number != none { text(weight: "bold", size: style.number-size)[#number.] },
+  body,
+)
+
+// 빌드가 번호 ↔ id ↔ 쪽수 대응표를 뽑을 때 읽는다.
+#let question-mark(q, number, section) = {
+  current-question.update(q.id)
   context [#metadata((id: q.id, number: number, section: section, page: here().page())) <q>]
-  grid(
-    columns: (style.number-width, 1fr),
-    text(weight: "bold", size: style.number-size)[#number.],
-    {
-      // 배점 위치: 발문 앞(workbook, plain) 또는 발문 끝(csat).
-      // 발문이 여러 문단이면(코드·표가 뒤따르면) 첫 문단 끝에 붙인다.
-      if style.points != "end" {
-        if "points" in q [#points-tag(q)#h(0.3em)]
-        markup(q.stem)
-      } else {
-        let parts = q.stem.split("\n\n")
-        markup(parts.first())
-        if "points" in q [#h(0.3em)#box(points-tag(q))] // 배점이 줄 끝에서 쪼개지지 않게
-        if parts.len() > 1 {
-          parbreak()
-          markup(parts.slice(1).join("\n\n"))
-        }
-      }
-      figures(q, "stem")
-      if q.type == "mcq" {
-        v(0.3em)
-        choices-block(q)
-      }
-      answer-space(q)
-      if tag != none or style.ids {
-        align(right, {
-          if tag != none { origin-tag(tag) }
-          if tag != none and style.ids { h(0.6em) }
-          if style.ids { id-tag(q) }
-        })
-      }
-    },
-  )
-})
+}
+
+// ── 긴 문제 나누기 ──
+// 단보다 긴 문제는 발문의 문단 경계에서만 끊는다. 코드 블록 안의 빈 줄, $·괄호의 짝이 안 맞는 곳에서는 끊지 않는다.
+// 코드·표·목록·수식 문단은 앞 문단에 붙인다 (설명과 그 자료가 갈라지지 않게). 그림·보기·풀이 공간은 마지막 조각에 붙는다.
+#let stem-groups(s) = {
+  let paras = ()
+  let cur = ()
+  let fence = false
+  for line in s.split("\n") {
+    if line.trim().starts-with("```") { fence = not fence }
+    if not fence and line.trim() == "" {
+      if cur.len() > 0 { paras.push(cur.join("\n")); cur = () }
+    } else { cur.push(line) }
+  }
+  if cur.len() > 0 { paras.push(cur.join("\n")) }
+  // 코드(`...`, ```...```) 안의 $·괄호는 세지 않는다 (예: `lw $2, 0($1)`)
+  let count(p, c) = {
+    let t = p.replace(regex("```[\\s\\S]*?```|`[^`\n]*`"), "")
+    t.matches(c).len() - t.matches("\\" + c).len()
+  }
+  let balanced(p) = calc.rem(count(p, "$"), 2) == 0 and (("(", ")"), ("[", "]"), ("{", "}")).all(((a, b)) => count(p, a) == count(p, b))
+  let glue(p) = ("```", "#", "- ", "+ ", "$").any(m => p.starts-with(m))
+  let groups = ()
+  let open = false // 앞 조각의 짝이 아직 안 맞았다
+  for p in paras {
+    if groups.len() > 0 and (open or glue(p)) {
+      groups.at(-1) = groups.last() + "\n\n" + p
+    } else { groups.push(p) }
+    open = not balanced(groups.last())
+  }
+  groups
+}
+
+// 소문항 머리: (a) (1) a. 1) (가) 가. ㄱ.
+#let part-head = regex("^\\s*(\\([a-zA-Z0-9]{1,2}\\)|[a-zA-Z0-9]{1,2}\\)|[a-z]\\.\\s|\\([가-힣]\\)|[가-힣ㄱ-ㅎ]\\.\\s)")
+#let is-part(g) = g.starts-with(part-head)
+
+// 소문항 조각 수 (stem-groups 가운데 소문항 머리로 시작하는 것)
+#let part-count(groups) = groups.filter(is-part).len()
+
+// 발문 조각 from..to (끝 제외). 첫 조각에만 번호가 붙고, 마지막 조각에 그림·보기·풀이 공간이 붙는다.
+// spread: 길이를 주면 이 단 안의 소문항 사이에 그만큼 + 남는 높이(1fr)를 둔다 (첫 소문항 앞에는 두지 않는다).
+// 조각마다 따로 grid로 찍으므로 1fr이 단 안에서 늘어난다.
+#let question-piece(q, number, groups, from, to, section: none, tag: none, spread: none) = {
+  if from == 0 { question-mark(q, number, section) }
+  for i in range(from, to) {
+    if spread != none and i > from and is-part(groups.at(i)) and groups.slice(0, i).any(is-part) {
+      v(spread)
+      v(1fr)
+    }
+    question-grid(if i == 0 { number }, block(width: 100%, breakable: false, {
+      if i == 0 { stem-head(q, groups.first()) } else { markup(groups.at(i)) }
+      if i == groups.len() - 1 { question-tail(q, tag) }
+    }))
+  }
+}
+
+// 단을 넘는 문제를 이어 놓을 때 그 단 끝에 찍는 표시.
+// (단 번호로 셈하지 않고 찍힌 자리로 정한다: 종이 가운데보다 오른쪽이면 마지막 단)
+#let continue-note = context {
+  let next-page = style.columns == 1 or here().position().x > 105mm
+  align(right, text(size: 0.9em, if next-page { labels.continued-page } else { labels.continued-column }))
+}
+
+// 문제 하나. 한 단에 들어가면 쪼개지지 않는 블록이고, 단보다 길면 문단 경계에서 다음 단으로 이어진다
+// (csat 문제편은 이 함수 대신 pack-columns가 나눈 조각을 놓는다).
+#let question(q, number, section: none, tag: none) = context {
+  let whole = question-grid(number, { stem-head(q, q.stem); question-tail(q, tag) })
+  if measure(width: column-width, whole).height <= column-room {
+    block(width: 100%, breakable: false, below: style.gap, { question-mark(q, number, section); whole })
+  } else {
+    let groups = stem-groups(q.stem)
+    [#metadata((kind: "split", id: q.id, columns: none)) <fit>]
+    block(width: 100%, breakable: true, below: style.gap, question-piece(q, number, groups, 0, groups.len(), section: section, tag: tag))
+  }
+}
 
 // ── 단 채우기 (csat 문제편) ─────────────────────────────────
 // 한 단에 놓는 문제 수를 계산량(work)에 따라 제한한다. 섞여 있으면 가장 엄한 제한을 따른다.
@@ -209,23 +302,85 @@
 // 문제의 계산량: 문제 JSON의 work. 없으면 유형과 난이도로 짐작한다.
 #let work-of(q) = q.at("work", default: if q.type != "calc" { "none" } else if q.at("difficulty", default: 3) >= 4 { "long" } else { "calc" })
 
-// 문제를 순서대로 단에 나눠 담는다. heights: 문제마다 차지할 높이, room: 단 번호(0부터) → 쓸 수 있는 높이
-#let pack-columns(items, heights, room) = {
+// 문제를 순서대로 단에 나눠 담는다. room: 단 번호(0부터) → 쓸 수 있는 높이, gap: 문제 사이 최소 간격.
+// context 안에서 부른다 (높이를 잰다). (cols: 단마다 조각 목록, fits: 넘침 알림)을 돌려준다. 조각: (e, from, to, cont)
+//   from이 none이면 문제 전체, 아니면 발문 조각 from..to (stem-groups). cont: 문제가 다음 단으로 이어진다.
+// 단 하나보다 긴 문제는 새 단 맨 위에서 시작해 문단 경계에서 다음 단으로 잇는다. 끝 조각이 놓인 단에는
+// 계산량 제한과 높이가 허락하면 뒤 문제가 함께 놓인다. 조각은 쓰는 단들에 고르게 나누고, 단에 남는 높이는
+// 소문항 사이에 나눠 둔다 (spread). 소문항이 3개 이상인데 그렇게 해도 마지막 단에 자리가 거의 없으면 단을 하나 더 쓴다.
+#let split-min-free = 0.25 // 마지막 단에 이만큼(단 높이 비율)도 안 남으면 한 단 더
+#let pack-columns(items, room, gap) = {
   let cols = ()
+  let fits = () // 넘침 알림 (빌드가 <fit>으로 읽는다)
   let cur = ()
   let (cap, used) = (calc.inf, 0pt)
-  for (e, h) in items.zip(heights) {
+  for e in items {
     let limit = style.per-column.at(work-of(e.q))
-    if cur.len() > 0 and (cur.len() + 1 > calc.min(cap, limit) or used + h > room(cols.len())) {
+    let h = measure(width: column-width, question(e.q, e.number, tag: e.tag)).height + gap
+    let fresh = cols.len() + if cur.len() > 0 { 1 } else { 0 } // 새 단에서 시작하면 그 단 번호
+    if h <= room(fresh) {
+      if cur.len() > 0 and (cur.len() + 1 > calc.min(cap, limit) or used + h > room(cols.len())) {
+        cols.push(cur)
+        (cur, cap, used) = ((), calc.inf, 0pt)
+      }
+      cur.push((e: e, from: none, to: none, cont: false, spread: false))
+      cap = calc.min(cap, limit)
+      used += h
+      continue
+    }
+    // 단보다 길다: 새 단에서 시작해 조각으로 나눈다
+    if cur.len() > 0 {
       cols.push(cur)
       (cur, cap, used) = ((), calc.inf, 0pt)
     }
-    cur.push(e)
-    cap = calc.min(cap, limit)
-    used += h
+    let groups = stem-groups(e.q.stem)
+    let n = groups.len()
+    let piece-h(a, b) = measure(width: column-width, question-piece(e.q, e.number, groups, a, b, tag: e.tag)).height
+    let note-h = measure(width: column-width, continue-note).height + gap
+    let first = cols.len()
+    // 단마다 높이 limit(none이면 단 높이) 이하로 앞에서부터 채운다 → (from, to) 목록. 한 단에 한 조각은 반드시 놓는다.
+    let fill(limit) = {
+      let out = ()
+      let from = 0
+      while from < n {
+        let r = if limit == none { room(first + out.len()) } else { calc.min(limit, room(first + out.len())) }
+        let to = from + 1
+        while to < n and piece-h(from, to + 1) + (if to + 1 < n { note-h } else { gap }) <= r { to += 1 }
+        out.push((from, to))
+        from = to
+      }
+      out
+    }
+    let greedy = fill(none)
+    // 소문항이 3개 이상인데 마지막 단에 남는 자리가 split-min-free보다 적으면 단을 하나 더 쓴다
+    let (lf, lt) = greedy.last()
+    let last-room = room(first + greedy.len() - 1)
+    let free = last-room - piece-h(lf, lt) - gap
+    let target = greedy.len() + if part-count(groups) >= 3 and free < split-min-free * last-room and n > greedy.len() { 1 } else { 0 }
+    // 그 단 수 안에서 가장 높은 단이 가장 낮아지게 나눈다 (조각이 단마다 고르게 놓인다)
+    let (lo, hi) = (0pt, calc.max(..range(target).map(i => room(first + i))))
+    for _ in range(14) {
+      let mid = (lo + hi) / 2
+      if fill(mid).len() <= target { hi = mid } else { lo = mid }
+    }
+    let spans = fill(hi)
+    for (i, (from, to)) in spans.enumerate() {
+      let r = room(first + i)
+      if piece-h(from, to) > r - (if to < n { note-h } else { 0pt }) {
+        fits.push((kind: "block", id: e.q.id, ratio: piece-h(from, to) / r))
+      }
+      if to < n {
+        cols.push(((e: e, from: from, to: to, cont: true, spread: true),))
+      } else {
+        cur = ((e: e, from: from, to: to, cont: false, spread: true),)
+        (cap, used) = (limit, piece-h(from, to) + gap)
+      }
+    }
+    let spans = spans.len()
+    fits.push((kind: "split", id: e.q.id, columns: spans, ratio: h / room(fresh)))
   }
   if cur.len() > 0 { cols.push(cur) }
-  cols
+  (cols: cols, fits: fits)
 }
 
 // ── 정답·해설 (해설편) ──────────────────────────────────────
@@ -388,6 +543,40 @@
   text(weight: "bold", size: 10.5pt, title),
 )
 
+// ── 코드 블록 ───────────────────────────────────────────────
+// 가장 긴 줄이 폭을 넘으면 글자를 code-min-scale배까지 줄인다. 그래도 넘치면 긴 줄만 접되,
+// 접힌 뒷부분은 그 줄의 들여쓰기보다 두 칸 더 들여 원래 한 줄이었음을 보인다.
+// 줄였거나 접었으면 넘침 알림(<fit>)을 남긴다.
+#let code-min-scale = 0.8
+#let code-size = style.size * 0.84
+#let code-inset = 6pt
+
+#let code-block(it) = layout(size => {
+  let inner = size.width - 2 * code-inset
+  let lines = it.text.split("\n")
+  // 고정폭 글꼴이므로 칸 수로 잰다 (한글 등 넓은 글자는 2칸, 탭은 4칸)
+  let cols(l) = l.codepoints().map(c => if c == "\t" { 4 } else if c.to-unicode() >= 0x1100 { 2 } else { 1 }).sum(default: 0)
+  let widest = calc.max(0, ..lines.map(cols))
+  let cw = measure(text(font: "DejaVu Sans Mono", size: code-size, "0")).width
+  let natural = widest * cw
+  let k = if natural > inner { calc.max(code-min-scale, inner / natural) } else { 1 }
+  let wrap = natural * k > inner + 0.01pt
+  block(width: 100%, inset: code-inset, fill: style.code-fill, stroke: style.code-stroke, radius: 2pt, {
+    // raw 자신의 글자 크기는 바깥 규칙으로 이미 정해졌으므로 줄(raw.line)에서 바꾼다
+    show raw.line: set text(size: k * code-size)
+    show raw.line: l => if not wrap { l } else {
+      let lead = l.text.len() - l.text.trim(at: start).len()
+      show regex("/\\*|\\*/|->|<=|>=|!=|==|&&|\\|\\|"): box // 두 글자 기호 가운데서 접지 않는다
+      box(width: 100%, par(linebreaks: "simple", hanging-indent: (lead + 2) * 0.602em, l.body)) // DejaVu Sans Mono 한 글자 = 0.602em
+    }
+    it
+  })
+  if k < 1 {
+    let fit = calc.floor(inner / (cw * code-min-scale))
+    context [#metadata((kind: "code", id: current-question.get(), chars: widest, fit: fit, scale: k, wrapped: wrap)) <fit>]
+  }
+})
+
 // ── 문서 공통 설정 ──────────────────────────────────────────
 
 // 굵은 굵기가 따로 없는 묶인 글꼴 → 굵은 글씨에 대신 쓸 글꼴
@@ -402,7 +591,7 @@
   set par(justify: false, leading: style.leading)
   set list(indent: 0.3em, body-indent: 0.4em)
   set raw(theme: none) if not style.highlight
-  show raw: set text(font: "DejaVu Sans Mono", size: style.size * 0.84)
-  show raw.where(block: true): block.with(width: 100%, inset: 6pt, fill: style.code-fill, stroke: style.code-stroke, radius: 2pt)
+  show raw: set text(font: "DejaVu Sans Mono", size: code-size)
+  show raw.where(block: true): code-block
   body
 }

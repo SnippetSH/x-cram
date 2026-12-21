@@ -27,7 +27,8 @@ build/ 에는 미리보기, 번호 대응표(manifest.json), 캐시 같은 작�
   2. 내용이 바뀐 문제만 단독 컴파일 → 문법 오류를 문제 id와 필드로 짚고, 미리보기 PNG를 만든다
   3. 문제편·해설편·요약집 전체 컴파일
   4. 표시 번호 ↔ id ↔ 쪽수 대응표(build/manifest.json, 세트는 build/<이름>/manifest.json) 작성
-  5. 검증이 남은 문제와 탈락한 문제를 알린다. 검증이 모두 끝났으면 발문의 말투가 섞인 문제를 알린다 (tone.py)
+  5. 단을 넘는 문제(다음 단으로 이었거나 코드 글자를 줄인 것)를 "넘침" 줄로 알린다
+  6. 검증이 남은 문제와 탈락한 문제를 알린다. 검증이 모두 끝났으면 발문의 말투가 섞인 문제를 알린다 (tone.py)
 """
 
 from __future__ import annotations
@@ -203,6 +204,42 @@ def compile_summary(course_path: Path, workbook: dict, base: list[str], template
     return True, None
 
 
+def fit_report(fits: list[dict], number_of: dict[str, int]) -> list[str]:
+    """문제편 조판이 남긴 넘침 알림(<fit>) → 알림 줄. 같은 문제의 알림은 한 줄로 묶는다.
+      split  단 하나보다 긴 문제를 문단 경계에서 다음 단으로 이었다 (csat는 "(다음 단에 계속)"을 찍는다)
+      block  나눌 수 없는 한 조각(문단 + 붙은 코드·표)이 그것만으로 단을 넘는다 → 실제로 넘친다
+      code   코드의 가장 긴 줄이 단 폭을 넘어 글자를 줄였다. wrapped면 줄여도 넘쳐 줄을 접었다"""
+    by_id: dict[str, list[str]] = {}
+    serious = set()
+    for f in fits:
+        qid = f.get("id") or "?"
+        notes = by_id.setdefault(qid, [])
+        if f["kind"] == "split":
+            cols = f" → {f['columns']}단에 이어 놓음" if f.get("columns") else " → 다음 단으로 이어짐"
+            note = f"높이 {f['ratio']:.1f}단{cols}" if f.get("ratio") else f"단보다 길다{cols}"
+        elif f["kind"] == "block":
+            serious.add(qid)
+            note = f"나눌 수 없는 한 덩어리가 단의 {f['ratio']:.1f}배라 넘친다"
+        elif f["kind"] == "code":
+            if f["wrapped"]:
+                serious.add(qid)
+                note = f"코드 한 줄 {f['chars']}자 (단에는 {f['fit']}자) → 글자를 줄이고도 넘쳐 줄을 접음"
+            else:
+                note = f"코드 한 줄 {f['chars']}자 → 글자를 {f['scale']:.2f}배로 줄임"
+        else:
+            continue
+        if note not in notes:
+            notes.append(note)
+    if not by_id:
+        return []
+    lines = [f"  넘침 {len(by_id)}개: 단에 맞게 조판했다. 줄을 접었거나 넘친 문제는 고치기를 권한다 (references/authoring.md \"한 단에 맞추기\")"]
+    for qid, notes in sorted(by_id.items(), key=lambda kv: number_of.get(kv[0], 0)):
+        mark = "  ← 고치기" if qid in serious else ""
+        num = number_of.get(qid)
+        lines.append(f"    {qid}" + (f" ({num}번)" if num is not None else "") + ": " + " | ".join(notes) + mark)
+    return lines
+
+
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(prog="xcram build", description="문제 JSON → 문제집 PDF")
     ap.add_argument("course", type=Path, help="과목 폴더")
@@ -356,10 +393,10 @@ def main(argv: list[str] | None = None) -> int:
             outputs.append(summary_name(course_path))
 
     # 4. 번호 ↔ id ↔ 쪽수 ────────────────────────────────────
-    def positions(mode: str) -> list[dict]:
+    def positions(mode: str, label: str = "q") -> list[dict]:
         r = typst(
             course_path, "eval", *base, "--input", f"mode={mode}", "--in", str(templates / "workbook.typ"),
-            "query(<q>).map(m => m.value)",
+            f"query(<{label}>).map(m => m.value)",
         )
         if r.returncode != 0:
             sys.exit(f"오류  대응표 추출 실패\n{r.stderr}")
@@ -413,6 +450,8 @@ def main(argv: list[str] | None = None) -> int:
             print(f"  검증 탈락 {len(made_flagged)}개: {', '.join(made_flagged)}")
         if past_flagged:
             print(f"  기출 검토 필요 {len(past_flagged)}개: {', '.join(past_flagged)}  (references/past.md 5절)")
+    for line in fit_report(positions("exam", "fit"), number_of={m["id"]: m["number"] for m in manifest["questions"]}):
+        print(line)
     # 말투는 검증이 모두 끝난 뒤 마지막 빌드에서 맞춘다. 끝말만 고치면 검증 기록이 남는다 (references/authoring.md)
     if lang == "ko" and not unverified and not flagged:
         tone = {qid: tone_issues(course.questions[qid]) for qid in course.ordered_ids}

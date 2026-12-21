@@ -140,14 +140,27 @@
   // (블록 사이의 기본 간격은 늘어나는 공백 옆에서 사라지므로 최소 간격을 따로 준다)
   let min-gap = 1.5 * style.size
   let room(i) = 297mm - style.margin-top - style.margin-bottom - if i < style.columns { first-rule - next-rule } else { 0mm }
+  // 단보다 긴 문제는 조각으로 나뉘어 다음 단으로 이어지고, 이어지는 단 끝에 "(다음 단에 계속)"이 찍힌다.
   context {
-    let heights = items.map(e => measure(width: column-width, question(e.q, e.number, tag: e.tag)).height + min-gap)
-    for (i, col) in pack-columns(items, heights, room).enumerate() {
+    let packed = pack-columns(items, room, min-gap)
+    for f in packed.fits [#metadata(f) <fit>]
+    for (i, col) in packed.cols.enumerate() {
       if i > 0 { colbreak() }
-      for e in col {
-        question(e.q, e.number, section: e.section, tag: e.tag)
-        v(min-gap)
-        v(1fr)
+      for p in col {
+        let e = p.e
+        if p.from == none {
+          question(e.q, e.number, section: e.section, tag: e.tag)
+        } else {
+          question-piece(e.q, e.number, stem-groups(e.q.stem), p.from, p.to, section: e.section, tag: e.tag,
+            spread: if p.spread { min-gap })
+        }
+        if p.cont {
+          v(1fr)
+          continue-note
+        } else {
+          v(min-gap)
+          v(1fr)
+        }
       }
     }
   }
